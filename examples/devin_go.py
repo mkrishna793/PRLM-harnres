@@ -136,19 +136,20 @@ def connect(session,queue):
             ssh.stdin.flush()
             devin_link.read_ready(ssh.stdout)
             def confirmed():
-                queue.record({"state":"link_verified"})
+                queue.record({"state":"link_verified","client_check":"passed"})
                 print("Queue ready. Tell Devin to run python3 ~/.smater-go/client next --full --wait 120",flush=True)
             devin_link.relay(ssh.stdout,ssh.stdin,port,confirmed=confirmed)
             raise ConnectionError("SSH closed")
         except KeyboardInterrupt:
             pass
         finally:
-            queue.record({"state":"link_closed","ssh_exit":ssh.poll()})
             try:
                 ssh.stdin.close()
                 ssh.wait(timeout=4)
             except (BrokenPipeError,subprocess.TimeoutExpired):
                 ssh.terminate()
+                ssh.wait(timeout=4)
+            queue.record({"state":"link_closed","ssh_exit":ssh.returncode})
 
 
 def supervise(session,queue):

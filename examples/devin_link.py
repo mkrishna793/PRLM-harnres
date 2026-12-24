@@ -18,6 +18,17 @@ def remote(port,on_ready=None,interval=15):
     incoming=sys.stdin.buffer
     outgoing=sys.stdout.buffer
 
+    def call(packet):
+        outgoing.write(b"SMATER-REQUEST "+packet+b"\n")
+        outgoing.flush()
+        for _ in range(16):
+            line=incoming.readline(32000032)
+            if not line or not line.endswith(b"\n"):
+                raise SystemExit(1)
+            if line.startswith(b"SMATER-RESPONSE "):
+                return line[16:-1].split(b" ",1)
+        raise RuntimeError("Unrecognized transport responses")
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -33,12 +44,7 @@ def remote(port,on_ready=None,interval=15):
                 packet=json.dumps([self.path,auth[7:],body]).encode()
                 if len(packet)>1000000:
                     return self.send_error(400)
-                outgoing.write(packet+b"\n")
-                outgoing.flush()
-                line=incoming.readline(32000008)
-                if not line.endswith(b"\n"):
-                    raise SystemExit(1)
-                code,data=line[:-1].split(b" ",1)
+                code,data=call(packet)
                 self.send_response(int(code))
                 self.send_header("Content-Type","application/json")
                 self.send_header("Content-Length",str(len(data)))
@@ -59,23 +65,35 @@ def remote(port,on_ready=None,interval=15):
         print("SMATER-LINK",server.server_port,flush=True)
         def pulse():
             packet=json.dumps(["/next",token,json.dumps({"connection_check":True})]).encode()
-            outgoing.write(packet+b"\n")
-            outgoing.flush()
-            response=incoming.readline(512)
-            if not response:
-                return False
-            status,body=response.split(b" ",1)
+            status,body=call(packet)
             if status!=b"200" or json.loads(body)!={"state":"link_ok"}:
                 raise RuntimeError("Smater private broker check failed")
             return True
         if token:
             if not pulse():
                 return
+            # Confirm the actual VM launcher and HTTP path, not just the SSH pipe.
+            from pathlib import Path
+            import subprocess
+            import time
+            cmd=[sys.executable,"-I",str(Path.home()/".smater-go/client"),"check"]
+            with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE) as child:
+                end=time.monotonic()+12
+                while child.poll() is None and time.monotonic()<end:
+                    if select.select([server],[],[],.05)[0]:
+                        server.handle_request()
+                if child.poll() is None:
+                    child.kill()
+                if child.wait() or json.loads(child.stdout.read(512))!={"state":"link_ok"}:
+                    raise RuntimeError("Devin launcher health check did not complete")
             print("SMATER-CHECKED",flush=True)
         while True:
             ready=select.select([server,incoming],[],[],interval if token else None)[0]
             if incoming in ready:
-                return
+                # No request is outstanding. Ignore stray input; only EOF closes us.
+                if not incoming.read1(4096):
+                    return
+                continue
             if not ready:
                 if not pulse():
                     return
@@ -126,23 +144,29 @@ def exchange(line,port):
 
 
 def read_ready(stream):
-    match=re.fullmatch(rb"SMATER-LINK ([0-9]{1,5})\n",stream.readline(128))
-    if not match:
-        raise RuntimeError("SSH did not start the isolated Python client. Leave the task stopped.")
-    return int(match[1])
+    for _ in range(16):
+        line=stream.readline(4096)
+        if not line:
+            break
+        match=re.fullmatch(rb"SMATER-LINK ([0-9]{1,5})\r?\n",line)
+        if match:
+            return int(match[1])
+    raise RuntimeError("SSH did not start the isolated Python client. Leave the task stopped.")
 
 
 def relay(reader,writer,port,confirmed=None):
-    while line:=reader.readline(1000002):
+    while line:=reader.readline(1000032):
         if line==b"SMATER-CHECKED\n":
             if confirmed:
                 confirmed()
                 confirmed=None
             continue
-        if len(line)>1000001 or not line.endswith(b"\n"):
+        if not line.startswith(b"SMATER-REQUEST "):
+            continue
+        if len(line)>1000016 or not line.endswith(b"\n"):
             raise ValueError("invalid SSH frame")
-        code,data=exchange(line,port)
-        writer.write(str(code).encode()+b" "+data+b"\n")
+        code,data=exchange(line[15:],port)
+        writer.write(b"SMATER-RESPONSE "+str(code).encode()+b" "+data+b"\n")
         writer.flush()
 
 
