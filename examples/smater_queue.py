@@ -147,6 +147,8 @@ class TaskQueue:
         if not secrets.compare_digest(key.encode(),self.secret.encode()):
             raise PermissionError()
         with self.lock:
+            if op=="next" and args=={"connection_check":True}:
+                return {"state":"link_ok"}
             if op=="next" and args=={}:
                 return self.paused or self._advance()
             if (op!="reply" or not isinstance(args,dict) or set(args)!={"id","answer"}

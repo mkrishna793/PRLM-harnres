@@ -6,6 +6,7 @@ import os
 import secrets
 import shlex
 import subprocess
+import sys
 
 from smater_ops import preparation as prep
 from smater_ops.bridge import serve_local
@@ -15,23 +16,45 @@ from .smater_queue import TaskQueue
 
 
 def client():
-    """Scoped client launcher installed for the lifetime of this SSH session."""
+    """Persistent entry point. The credentials exist only for a live session."""
     import fcntl
+    import http.client
     import json
     import os
     from pathlib import Path
     import shutil
     import subprocess
     import sys
-    if len(sys.argv)<2 or sys.argv[1] not in ("next","reply"):
-        raise SystemExit("expected next or reply")
+    if len(sys.argv)<2 or sys.argv[1] not in ("check","next","reply"):
+        raise SystemExit("expected check, next or reply")
+    root=Path(__file__).resolve().parent/"active"
+    os.umask(0o077)
+    def offline():
+        print(json.dumps({"state":"link_offline","detail":"Reconnect on the Mac, then use next --full."}))
+        raise SystemExit(3)
+    try:
+        root=root.resolve(strict=True)
+        port,secret=(root/"access").read_text().split()
+    except (OSError,ValueError):
+        offline()
+    if sys.argv[1]=="check":
+        conn=http.client.HTTPConnection("127.0.0.1",int(port),timeout=8)
+        try:
+            conn.request("POST","/next",json.dumps({"connection_check":True}),
+                         {"Authorization":"Bearer "+secret})
+            response=conn.getresponse()
+            if response.status!=200 or json.loads(response.read(512))!={"state":"link_ok"}:
+                offline()
+            print(json.dumps({"state":"link_ok"}))
+            return
+        except (OSError,http.client.HTTPException,ValueError):
+            offline()
+        finally:
+            conn.close()
     if not Path("./smater").is_file():
         raise SystemExit("run in the Smater checkout")
-    root=Path(__file__).resolve().parent
-    os.umask(0o077)
     with (root/"lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        port,secret=(root/"access").read_text().split()
         cache=root/"previews"
         cache.mkdir(exist_ok=True)
         env=dict(os.environ,SMATER_URL="http://127.0.0.1:"+port,SMATER_TASK_KEY=secret,
@@ -54,8 +77,9 @@ def client():
         raise SystemExit("Unexpected number of task transitions")
 
 
-def bootstrap(source):
+def bootstrap(source,interval):
     """No real task grant, runner path, account secret or project file on the wire here."""
+    import fcntl
     import os
     from pathlib import Path
     import re
@@ -66,25 +90,40 @@ def bootstrap(source):
     if not re.fullmatch("[A-Za-z0-9_-]{43}",secret):
         raise SystemExit("Invalid session")
     entry=Path.home()/".smater-go"
-    with tempfile.TemporaryDirectory(prefix="smater-client-") as tmp:
+    if (entry.is_symlink() and not entry.exists() and
+            Path(os.readlink(entry)).name.startswith("smater-client-")):
+        entry.unlink()
+    if entry.is_symlink():
+        raise SystemExit("Another Smater connection is installed")
+    if not entry.exists():
+        entry.mkdir(mode=0o700)
+        (entry/".managed").touch()
+    if (not (entry/".managed").is_file() or entry.stat().st_uid!=os.getuid()
+            or entry.stat().st_mode&0o077):
+        raise SystemExit("Expected a private Smater directory")
+    active=entry/"active"
+    with (entry/"session.lock").open("a") as guard, tempfile.TemporaryDirectory(prefix="smater-client-") as tmp:
+        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
         d=Path(tmp)
         def install(port):
             (d/"access").write_text(str(port)+" "+secret)
-            (d/"client").write_text(source+"\nclient()\n")
-            if (entry.is_symlink() and not entry.exists() and
-                    Path(os.readlink(entry)).name.startswith("smater-client-")):
-                entry.unlink()
-            entry.symlink_to(d,target_is_directory=True)
+            with tempfile.NamedTemporaryFile("w",dir=entry,delete=False) as fh:
+                fh.write(source+"\nclient()\n")
+            os.replace(fh.name,entry/"client")
+            if active.is_symlink() and Path(os.readlink(active)).name.startswith("smater-client-"):
+                active.unlink()
+            active.symlink_to(d,target_is_directory=True)
+            return secret
         try:
-            remote(0,install)
+            remote(0,install,interval)
         finally:
-            if entry.is_symlink() and os.readlink(entry)==str(d):
-                entry.unlink()
+            if active.is_symlink() and os.readlink(active)==str(d):
+                active.unlink()
 
 
-def bootstrap_command():
+def bootstrap_command(interval=15):
     code=inspect.getsource(devin_link.remote)+"\n"+inspect.getsource(bootstrap)
-    code+="\nbootstrap("+repr(inspect.getsource(client))+")\n"
+    code+="\nbootstrap("+repr(inspect.getsource(client))+","+repr(float(interval))+")\n"
     return shlex.join(["python3","-I","-u","-c",code])
 
 
@@ -96,17 +135,34 @@ def connect(session,queue):
             ssh.stdin.write((queue.secret+"\n").encode())
             ssh.stdin.flush()
             devin_link.read_ready(ssh.stdout)
-            print("Queue ready. Tell Devin to run python3 ~/.smater-go/client next --wait 120",flush=True)
-            devin_link.relay(ssh.stdout,ssh.stdin,port)
-            raise SystemExit("SSH closed. Reconnect to resume. Do not retry a solution blindly.")
+            def confirmed():
+                queue.record({"state":"link_verified"})
+                print("Queue ready. Tell Devin to run python3 ~/.smater-go/client next --full --wait 120",flush=True)
+            devin_link.relay(ssh.stdout,ssh.stdin,port,confirmed=confirmed)
+            raise ConnectionError("SSH closed")
         except KeyboardInterrupt:
             pass
         finally:
+            queue.record({"state":"link_closed","ssh_exit":ssh.poll()})
             try:
                 ssh.stdin.close()
                 ssh.wait(timeout=4)
             except (BrokenPipeError,subprocess.TimeoutExpired):
                 ssh.terminate()
+
+
+def supervise(session,queue):
+    while True:
+        try:
+            return connect(session,queue)
+        except (RuntimeError,ConnectionError,OSError,ValueError) as exc:
+            if not sys.stdin.isatty() or queue.n>len(queue.rows):
+                raise
+            print(f"Private SSH disconnected ({type(exc).__name__}). No decision will be replayed.")
+            if input("Press Return to reconnect and approve SSH again, or q to exit: ").strip():
+                return
+            queue.secret=secrets.token_urlsafe(32)
+            queue.ticket=None
 
 
 def main():
@@ -127,7 +183,7 @@ def main():
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         runner=Runner(a.allow_builds,a.min_free_gib)
         queue=TaskQueue(prep.HOME,rows,secrets.token_urlsafe(32),runner.launch,busy=busy,record=runner.record)
-        connect(a.session,queue)
+        supervise(a.session,queue)
 
 
 if __name__=="__main__":

@@ -8,7 +8,7 @@ import shlex
 import subprocess
 
 
-def remote(port,on_ready=None):
+def remote(port,on_ready=None,interval=15):
     """Run on an isolated solver VM. Never listen on a network interface."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import json
@@ -55,13 +55,31 @@ def remote(port,on_ready=None):
             return sock,addr
 
     with Server(("127.0.0.1",port),Handler) as server:
-        if on_ready:
-            on_ready(server.server_port)
+        token=on_ready(server.server_port) if on_ready else None
         print("SMATER-LINK",server.server_port,flush=True)
+        def pulse():
+            packet=json.dumps(["/next",token,json.dumps({"connection_check":True})]).encode()
+            outgoing.write(packet+b"\n")
+            outgoing.flush()
+            response=incoming.readline(512)
+            if not response:
+                return False
+            status,body=response.split(b" ",1)
+            if status!=b"200" or json.loads(body)!={"state":"link_ok"}:
+                raise RuntimeError("Smater private broker check failed")
+            return True
+        if token:
+            if not pulse():
+                return
+            print("SMATER-CHECKED",flush=True)
         while True:
-            ready=select.select([server,incoming],[],[])[0]
+            ready=select.select([server,incoming],[],[],interval if token else None)[0]
             if incoming in ready:
                 return
+            if not ready:
+                if not pulse():
+                    return
+                continue
             server.handle_request()
 
 
@@ -114,8 +132,13 @@ def read_ready(stream):
     return int(match[1])
 
 
-def relay(reader,writer,port):
+def relay(reader,writer,port,confirmed=None):
     while line:=reader.readline(1000002):
+        if line==b"SMATER-CHECKED\n":
+            if confirmed:
+                confirmed()
+                confirmed=None
+            continue
         if len(line)>1000001 or not line.endswith(b"\n"):
             raise ValueError("invalid SSH frame")
         code,data=exchange(line,port)

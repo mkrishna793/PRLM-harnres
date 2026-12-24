@@ -186,7 +186,10 @@ class QueueTests(unittest.TestCase):
                 ssh.stdin.close()
                 self.assertEqual(ssh.wait(timeout=5),0)
                 t.join(3)
-                self.assertFalse(client.exists())
+                self.assertTrue(client.is_file())
+                self.assertFalse((client.parent/"active").exists())
+                self.assertNotIn(SECRET,client.read_text())
+                self.assertEqual(json.loads(send("next","--full").stdout)["state"],"link_offline")
             finally:
                 if ssh.poll() is None:
                     ssh.kill()
