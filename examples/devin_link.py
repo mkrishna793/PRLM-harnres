@@ -8,7 +8,7 @@ import shlex
 import subprocess
 
 
-def remote(port):
+def remote(port,on_ready=None):
     """Run on an isolated solver VM. Never listen on a network interface."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import json
@@ -55,6 +55,8 @@ def remote(port):
             return sock,addr
 
     with Server(("127.0.0.1",port),Handler) as server:
+        if on_ready:
+            on_ready(server.server_port)
         print("SMATER-LINK",server.server_port,flush=True)
         while True:
             ready=select.select([server,incoming],[],[])[0]

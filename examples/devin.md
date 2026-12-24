@@ -1,5 +1,7 @@
 # Running the 29 PLE development tasks with Smater
 
+For a single persistent Devin chat, see the [automatic GO queue](go.md). The instructions below use a fresh model session for every task.
+
 This workflow works with an operator-managed model session, including Devin. Smater does not create model accounts, launch Devin, collect provider credentials or start judging automatically. A reasoning model must answer the decision requests during each solve.
 
 ## 1. Prepare one trusted runner

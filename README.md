@@ -4,6 +4,8 @@ Smater is a Python harness for recursive engineering work. It tracks sources in 
 
 ## Start a 29-task engineering run
 
+For **one Devin chat and one SSH login**, use the [serial GO queue](examples/go.md). The Mac prepares tasks on demand and keeps task credentials local. Each task gets a fresh engineering environment. A reused chat retains conversation history, so label these results as a shared-session run.
+
 Follow the [runner and model setup](examples/devin.md) for isolated sessions, Docker prebuilding, database startup checks, audit exports and deferred grading. This works with an operator-managed model including Devin.
 
 On a private Linux AMD64 runner with Git, Docker Compose, uv and [authorized PLE access](https://huggingface.co/datasets/google/physical-engineerings-last-exam), supply the Hugging Face read token privately and run

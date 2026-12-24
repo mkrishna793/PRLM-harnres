@@ -4,6 +4,9 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 case "${1:-help}" in
+  go)
+    shift
+    exec .venv/bin/python -m examples.devin_go "$@" ;;
   link)
     shift
     exec .venv/bin/python -m examples.devin_link "$@" ;;
@@ -40,6 +43,7 @@ case "${1:-help}" in
     echo "Runner: ./smater setup [--tasks 1] | prepare [--cached-only] [--tasks 1] | status | run [--tasks 1] | report | export PATH | grade PATH --out DIR"
     echo "Solver: ./smater next [--full] | reply REQUEST_ID < decision.json"
     echo "Optional private link from runner: ./smater link SESSION_ID"
+    echo "Single-chat serial queue: ./smater go SESSION_ID [--allow-builds] | go --check"
     echo "Read examples/devin.md for access and isolation."
     [[ ${1:-help} == help || ${1:-} == --help ]] ;;
 esac
