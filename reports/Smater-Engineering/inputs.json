@@ -1,0 +1,168 @@
+[
+  {
+    "id": "FEEDER-01",
+    "inputs": {
+      "kind": "feeder",
+      "receiver_V": 400,
+      "load_W": 55000,
+      "power_factor": 0.92,
+      "max_drop_pct": 3,
+      "length_m": 80,
+      "catalogue": [
+        {
+          "id": "A",
+          "ohm_per_m": 0.001,
+          "reactance_ohm_per_m": 8e-05,
+          "available_A": 80,
+          "cost_USD_per_m": 9
+        },
+        {
+          "id": "B",
+          "ohm_per_m": 0.00045,
+          "reactance_ohm_per_m": 8e-05,
+          "available_A": 120,
+          "cost_USD_per_m": 15
+        },
+        {
+          "id": "C",
+          "ohm_per_m": 0.0003,
+          "reactance_ohm_per_m": 8e-05,
+          "available_A": 150,
+          "cost_USD_per_m": 23
+        }
+      ]
+    },
+    "sources": [
+      "Synthetic example / feeder / supplied limits only"
+    ]
+  },
+  {
+    "id": "PIPING-01",
+    "inputs": {
+      "kind": "piping",
+      "flow_m3_s": 0.01,
+      "density_kg_m3": 998,
+      "viscosity_Pa_s": 0.001,
+      "lift_m": 6,
+      "wire_to_water_efficiency": 0.72,
+      "hours_per_year": 3000,
+      "tariff_USD_kWh": 0.12,
+      "available_pressure_Pa": 140000,
+      "segments": [
+        {
+          "diameter_m": 0.1,
+          "length_m": 62,
+          "roughness_m": 0.0001,
+          "minor_K": 2.1
+        },
+        {
+          "diameter_m": 0.08,
+          "length_m": 15,
+          "roughness_m": 0.0001,
+          "minor_K": 1.2
+        }
+      ]
+    },
+    "sources": [
+      "Synthetic example / piping / supplied limits only"
+    ]
+  },
+  {
+    "id": "THERMAL-01",
+    "inputs": {
+      "kind": "thermal",
+      "mass_flow_kg_s": 4,
+      "specific_heat_J_kg_K": 4180,
+      "temperature_difference_K": 10,
+      "capacity_W": 200000
+    },
+    "sources": [
+      "Synthetic example / thermal / supplied limits only"
+    ]
+  },
+  {
+    "id": "BEAM-01",
+    "inputs": {
+      "kind": "beam",
+      "length_m": 6,
+      "E_Pa": 200000000000.0,
+      "I_m4": 8e-05,
+      "fiber_m": 0.15,
+      "uniform_N_m": 2000,
+      "supports": [
+        {
+          "x_m": 0,
+          "type": "pin"
+        },
+        {
+          "x_m": 6,
+          "type": "pin"
+        }
+      ],
+      "points": [
+        {
+          "x_m": 3,
+          "force_N": 12000
+        }
+      ],
+      "max_deflection_m": 0.015,
+      "allowable_stress_Pa": 120000000.0
+    },
+    "sources": [
+      "Synthetic example / beam / supplied limits only"
+    ]
+  },
+  {
+    "id": "DRAINAGE-01",
+    "inputs": {
+      "kind": "drainage",
+      "intensity_mm_h": 90,
+      "storm_duration_min": 30,
+      "concentration_min": 20,
+      "catchments": [
+        {
+          "area_m2": 10000,
+          "runoff": 0.8
+        },
+        {
+          "area_m2": 4000,
+          "runoff": 0.5
+        }
+      ],
+      "min_freeboard_m": 0.2,
+      "velocity_limit_m_s": 3,
+      "sections": [
+        {
+          "id": "A",
+          "bottom_m": 0.25,
+          "side_hv": 1,
+          "depth_m": 0.45,
+          "slope": 0.002,
+          "manning_n": 0.027,
+          "cost": 400
+        },
+        {
+          "id": "B",
+          "bottom_m": 0.65,
+          "side_hv": 1,
+          "depth_m": 0.85,
+          "slope": 0.002,
+          "manning_n": 0.027,
+          "cost": 650
+        },
+        {
+          "id": "C",
+          "bottom_m": 1,
+          "side_hv": 1,
+          "depth_m": 1.2,
+          "slope": 0.002,
+          "manning_n": 0.027,
+          "cost": 900
+        }
+      ]
+    },
+    "sources": [
+      "Synthetic example / drainage / supplied limits only"
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+{
+  "files": 200,
+  "lines": 10000,
+  "searches": 40,
+  "goal_bytes": 8338,
+  "sessions": [
+    {
+      "session": "ManagedSession",
+      "decisions": 44,
+      "prompt_bytes": 7668,
+      "frame_bytes": 665760,
+      "last_frame_bytes": 21758,
+      "peak_frame_bytes": 21758,
+      "ordered_sources": "dc3adb11425dcf3b0339bf28126e4956def89576ba29307eb58e05102f7ede76",
+      "restored_result": "5cc177c212f5986296a8721bc5075e9b2d61e0a3c5efc15b67293ef891fba598",
+      "indexed_candidates": 0
+    },
+    {
+      "session": "EngineeringSession",
+      "decisions": 44,
+      "prompt_bytes": 5673,
+      "frame_bytes": 232633,
+      "last_frame_bytes": 5657,
+      "peak_frame_bytes": 10170,
+      "ordered_sources": "dc3adb11425dcf3b0339bf28126e4956def89576ba29307eb58e05102f7ede76",
+      "restored_result": "5cc177c212f5986296a8721bc5075e9b2d61e0a3c5efc15b67293ef891fba598",
+      "indexed_candidates": 20000
+    }
+  ],
+  "reduction_pct": 65.06
+}

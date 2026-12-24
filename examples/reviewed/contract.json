@@ -1,0 +1,14 @@
+{
+  "recipes": {
+    "parallel": {
+      "path": "builder.py",
+      "sha256": "ec7a9e597dd171e5ea3812b13828ea7f7176f577d2ca6eed9d9bb6682ddd0fd5"
+    }
+  },
+  "validator": {
+    "path": "validate.py",
+    "sha256": "aef7f96182e43901485f4c236ac541e688412ff863f3fa0be537462e8f7c5d06"
+  },
+  "models": {"electrical": "dc_parallel"},
+  "outputs": ["results.json"]
+}

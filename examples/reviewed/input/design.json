@@ -1,0 +1,12 @@
+{
+  "model": "dc_parallel",
+  "assumptions": {
+    "steady_dc": true,
+    "ideal_wires": true,
+    "two_resistive_branches": true
+  },
+  "voltage_V": 24,
+  "resistance_a_ohm": 12,
+  "resistance_b_ohm": 8,
+  "current_limit_A": 6
+}
