@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Linux runner and dependency-free solver entry point. All caches stay private.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+case "${1:-help}" in
+  next|reply)
+    exec python3 -m smater_ops.solver "$@" ;;
+  setup)
+    shift
+    for exe in git docker uv; do
+      command -v "$exe" >/dev/null || { echo "Missing $exe" >&2; exit 1; }
+    done
+    docker info >/dev/null
+    docker compose version
+    uv sync --locked --python 3.12
+    if [[ ! -d .smater/devin/dataset/tasks && " $* " != *" --snapshot "* ]]; then
+      if ! command -v hf >/dev/null; then
+        uv tool install huggingface_hub
+        export PATH="$(uv tool dir --bin):$PATH"
+      fi
+      hf auth whoami >/dev/null || { echo 'Run hf auth login with authorized PLE access.' >&2; exit 1; }
+    fi
+    exec .venv/bin/python -m smater_ops.fleet prepare "$@" ;;
+  grade)
+    exec .smater/ple-official/.venv/bin/python -m smater_ops.fleet "$@" ;;
+  status|run|export|prepare|report)
+    exec .venv/bin/python -m smater_ops.fleet "$@" ;;
+  smoke)
+    exec .venv/bin/python -m examples.devin_smoke ;;
+  *)
+    echo "Runner: ./smater setup | status | run [--tasks 1] | report | export PATH | grade PATH --out DIR"
+    echo "Solver: ./smater next [--full] | reply REQUEST_ID < decision.json"
+    echo "Read examples/devin.md for access and isolation."
+    [[ ${1:-help} == help || ${1:-} == --help ]] ;;
+esac

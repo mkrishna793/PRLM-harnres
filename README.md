@@ -2,7 +2,23 @@
 
 Smater is a Python harness for recursive engineering work. It tracks sources in SQLite, breaks dependent calculations into smaller jobs, and checks units, constraints and deliverables before completion.
 
-**PLE development set** · [Get all 29 tasks, Dockerfiles and SQL on your own machine](examples/ple-setup.md). The official dataset requires individual access. This repository contains the harness, setup tool and synthetic tests.
+## Start a 29-task engineering run
+
+Follow the [runner and model setup](examples/devin.md) for isolated sessions, Docker prebuilding, database startup checks, audit exports and deferred grading. This works with an operator-managed model including Devin.
+
+On a private Linux AMD64 runner with Git, Docker Compose, uv and [authorized PLE access](https://huggingface.co/datasets/google/physical-engineerings-last-exam), supply the Hugging Face read token privately and run
+
+```sh
+./smater setup --jobs 2
+./smater status
+./smater run --tasks 1
+```
+
+Give a separate model session its own task key and broker URL. Its clean clone uses `./smater next` and `./smater reply` with Python 3 alone. Run `./smater run` on the trusted runner to continue the queue after the pilot. Use `./smater report` to inspect progress. No task files or private model logs are hosted here.
+
+## Other workflows
+
+[Standalone archive download](examples/ple-setup.md) targets a different historical dataset revision. Use the setup above for the pinned SDK campaign.
 
 **Engineering runtime v2** · [Activation, SQL memory, recursive work, recovery, and test results](reports/engineering-runtime/README.md)
 

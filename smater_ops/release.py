@@ -44,7 +44,7 @@ def artifact(path):
         os.close(parent)
 
 
-def stage(dest):
+def stage(dest, *, devin=False):
     """Stage only runtime sources and dependency metadata, never data or secrets."""
     dest = Path(dest)
     root = Path(__file__).resolve().parents[1]
@@ -82,6 +82,18 @@ def stage(dest):
     files[key]=files[key].replace("from tempfile import TemporaryDirectory",
         "from smater_ops.recovery import run_directory").replace(old,
         'with run_directory(os.environ.get("SMATER_RUN_ROOT")) as folder:')
+    if devin:
+        entry="smater_rplm/autonomous.py"
+        files[entry]=files[entry].replace("from smater_ops.controller import EngineeringSession as ManagedSession",
+            "from smater_ops.app_state import DevinEngineeringSession as ManagedSession")
+        key="smater_rplm/codex_harbor.py"
+        for before,after in (
+            ('"model_name":"codex-interactive"', '"model_name":"smater-interactive"'),
+            ('"pids_limit":4096', '"pull_policy":"never","pids_limit":4096'),
+            ('"delete":True', '"delete":True,"force_build":False')):
+            if files[key].count(before)!=1:
+                raise ValueError("Review Harbor configuration before packaging")
+            files[key]=files[key].replace(before,after)
     for name, text in files.items():
         if name.endswith(".py"):
             compile(text, name, "exec")
