@@ -17,7 +17,22 @@ cd PRLM-harnres
 
 Setup installs the locked harness, checks out the [pinned SDK](https://github.com/google-research/ple/tree/5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2), provisions Harbor 0.20.0 and fetches the official task revision `b3857a3fea39a695e18f845d4a88f29442e96e75`. It checks every task against the SDK manifest. This revision differs from the older standalone download example. If you already have a matching authorized snapshot, use `./smater setup --snapshot /private/path/to/tasks` on the first install. Original files remain untouched.
 
-For every task the runner builds or reuses the content-addressed image, then starts a temporary Harbor world, runs the declared startup checks and a minimal command, and tears it down. Grading is disabled. The command succeeds only if all 29 receipts match the current images. `probed` in status means the last probe succeeded. Run checks the current image ID and task hash again. A change blocks dispatch. Rerun `./smater prepare --jobs 2` to refresh health receipts after a fix or a Docker reset. It reuses matching images. No registry upload occurs.
+For each selected task the runner builds or reuses the content-addressed image, then starts a temporary Harbor world, runs the declared startup checks and a minimal command, and tears it down. Grading is disabled. The command succeeds only if all selected receipts match the current images. The default selection is all 29. `probed` in status means the last probe succeeded. Run checks the current image ID and task hash again. A change blocks dispatch. Rerun `./smater prepare --jobs 2` to refresh health receipts after a fix or a Docker reset. It reuses matching images. No registry upload occurs.
+
+### Limited disk or an existing private snapshot
+
+Only the **trusted runner** uses setup. For an initial pilot choose one of these commands.
+
+```sh
+# New authorized runner with room for a single task and its Docker build
+./smater setup --tasks 1 --jobs 1
+# OR existing runner with an installed SDK, Harbor and cached task image
+./smater prepare --tasks 1 --jobs 1 --cached-only --snapshot /private/mount/tasks
+```
+
+The first option downloads missing task files with one Hugging Face worker. Preserve partial downloads and wait for the indicated reset after an HTTP 429. An authorized snapshot on a read-only mount is registered by absolute path under private runner state. Keep it mounted read-only, including for replay. A writable source must be passed again for each new selection and is copied into case-sensitive private storage. The cached-only option skips SDK installation, Hugging Face, image builds and optional compatibility layers. It still runs a disposable health probe. Check free space before each new image. A single task can still exceed available space. Nothing automatically evicts cached images or saved attempts.
+
+After task 1, use `./smater prepare --tasks 2 --jobs 1 --cached-only` and then `./smater run --tasks 2` with a fresh connected solver. Omit `--cached-only` on the trusted runner only when a build or download is intended. Keep the same Docker context throughout.
 
 Database seeds and startup scripts stay with their original task. Each new world starts fresh. A successful probe establishes container startup and declared health checks, not every table or application workflow. For a preloaded OpenProject cluster missing compatible PostgreSQL binaries, an operator can optionally supply `SMATER_PG_USR` and `SMATER_PG_DIGEST` for a separately verified private AMD64 bundle containing `lib/postgresql/<major>` and `share/postgresql/<major>`. See [the digest implementation](../smater_ops/postgres.py). This opt-in layer checks the cluster major, supplies the binaries and service access, and marks the result as a compatibility run. It never migrates the seed. Keep such results separate from unmodified official runs. Other incompatible environments stay blocked. Check private `.smater/devin/logs/` for errors.
 
@@ -34,6 +49,18 @@ Keep the runner shell, Docker socket, upstream checkout, credentials, database, 
 The command stays running. Each attempt prints a private path to `grant.json` and `instructions.txt`. It starts one timed disposable world per slot. Have the solver ready. Use `--jobs 2` only when two independent model sessions and sufficient resources are available. The default is serial. A selected pilot needs only that task's successful probe. An unfiltered run checks all 29. To retry an inspected failed attempt in a fresh world use `./smater run --tasks 8 --retry`. Sealed results are never overwritten. Inspect external side effects and clean up orphaned containers before a retry after host failure.
 
 The broker binds only to `127.0.0.1:8938` on the runner. For a remote solver use your private HTTPS reverse proxy or a restricted loopback tunnel. Forward only POST /next and /reply. Preserve the Authorization header and disable request, header and response logging. Do not expose Docker or give the solver runner shell access. A private tunnel can set the client URL to `http://127.0.0.1:8938`. Other hosts require HTTPS.
+
+### Optional Devin SSH connection
+
+Before starting a timed task, create a **fresh** solver VM with no runner secrets, dataset, Docker access to the runner or previous tasks. Use the [Devin SSH gateway](https://docs.devin.ai/cli/ssh) if your account allows non-interactive SSH commands and Python 3 on that VM. On the trusted runner in a separate terminal run
+
+```sh
+./smater link SESSION_ID
+```
+
+Replace SESSION_ID with the session ID alone. Verify the SSH host and approve the login for that session if prompted. Wait for `Private link ready` before running a task. If the gateway or policy blocks the command, keep the solve stopped and use an approved private tunnel. This helper streams only authenticated Smater requests over SSH standard input and output. It uses loopback on both sides, with no SSH agent forwarding, public listener or reverse port forwarding. It does not create grants, copy credentials, start a solve or configure Devin. It requires the default broker port 8938. Leave it open for one task only, then stop it with Ctrl-C. Keep only one active assignment per link.
+
+Set `SMATER_URL=http://127.0.0.1:8938` on the isolated solver. Start the timed runner command in the other terminal only once the solver is ready to receive its task key. Provide the live grant privately as below. A local link test exercises both HTTP endpoints over pipes. Live SSH availability depends on your Devin account and session.
 
 ## 3. Give one fresh model session a single task
 

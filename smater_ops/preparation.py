@@ -56,32 +56,93 @@ def use_snapshot(source,tasks,rows):
         fresh.rename(tasks)
 
 
-def install(source=None):
+def readonly(path):
+    return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+
+
+def data_dir(home):
+    origin=home/"origin.json"
+    if origin.is_symlink():
+        raise ValueError("unexpected snapshot pointer")
+    if origin.exists():
+        path=Path(json.loads(origin.read_text())["path"])
+        if not path.is_absolute() or not path.is_dir() or not readonly(path):
+            raise ValueError("remount the registered read-only snapshot")
+        return path
+    return home/"dataset/tasks"
+
+
+def materialize(home,rows,source=None,*,cached_only=False):
+    """Validate selected trees in place or atomically install only missing tasks."""
+    tasks=data_dir(home)
+    origin=home/"origin.json"
+    if source is not None:
+        source=source.resolve(strict=True)
+    if origin.exists() or (source is not None and readonly(source)):
+        if origin.exists():
+            if source is not None and source!=tasks:
+                raise ValueError("different registered snapshot")
+        else:
+            if tasks.exists() or tasks.is_symlink():
+                raise ValueError("cannot replace an existing private dataset")
+            tasks=source
+        for row in rows:
+            check_source(tasks,row)
+        if not origin.exists():
+            write_json(origin,{"path":str(tasks)})
+        return tasks
+    if tasks.is_symlink() or tasks.parent.is_symlink():
+        raise ValueError("unexpected dataset link")
+    missing=[]
+    for row in rows:
+        path=tasks/row["id"]
+        if path.exists() or path.is_symlink():
+            check_source(tasks,row)
+        else:
+            missing.append(row)
+    if not missing:
+        return tasks
+    if source is None and cached_only:
+        raise ValueError("missing local task files, supply --snapshot")
+    tasks.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if source is not None:
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            fresh=Path(tmp)/"tasks"
+            use_snapshot(source,fresh,missing)
+            for row in missing:
+                (fresh/row["id"]).rename(tasks/row["id"])
+        return tasks
+    tmp=home/"download"
+    patterns=[opt for r in missing for opt in ("--include","tasks/"+r["id"]+"/*")]
+    checked(["hf","download",REPO,"--revision",REVISION,"--repo-type","dataset",
+             "--max-workers","1",*patterns,"--local-dir",tmp])
+    for row in missing:
+        check_source(tmp/"tasks",row)
+        (tmp/"tasks"/row["id"]).rename(tasks/row["id"])
+    return tasks
+
+
+def install(source=None,selected=None,*,cached_only=False):
     from examples.ple_setup import sensitive
+    if cached_only and (not (SDK/".venv/bin/python").exists() or not HARBOR.exists()):
+        raise ValueError("cached-only preparation needs an installed SDK and Harbor")
     if not SDK.exists():
         checked(["git","clone","https://github.com/google-research/ple.git",SDK])
         checked(["git","-C",SDK,"checkout","--detach",SDK_PIN])
     rows=inventory()
-    checked(["uv","sync","--project",SDK,"--frozen","--python","3.12"])
+    if selected is not None:
+        rows=[r for i,r in enumerate(rows,1) if i in selected]
+    if not cached_only:
+        checked(["uv","sync","--project",SDK,"--frozen","--python","3.12"])
     if not HARBOR.exists():
         checked(["uv","venv","--python","3.12",HARBOR.parents[1]])
         checked(["uv","pip","install","--python",HARBOR.parent/"python","harbor==0.20.0","websockets>=13,<16","pyyaml"])
     checked([HARBOR.parent/"python","-c",
              "from importlib.metadata import version; assert version('harbor')=='0.20.0'; import websockets, yaml"])
-    tasks=HOME/"dataset"/"tasks"
-    if not sensitive(HOME):
+    if (not (HOME/"origin.json").exists() and not (source and readonly(source))
+            and not sensitive(HOME)):
         raise ValueError("Use a case-sensitive Linux disk or mount case-sensitive storage on .smater/devin")
-    if source is not None:
-        use_snapshot(source.resolve(),tasks,rows)
-    elif not tasks.exists():
-        tmp=HOME/"download"
-        checked(["hf","download",REPO,"--revision",REVISION,"--repo-type","dataset",
-                 "--include","tasks/*","--local-dir",tmp])
-        for row in rows:
-            check_source(tmp/"tasks",row)
-        (HOME/"dataset").mkdir(exist_ok=True)
-        (tmp/"tasks").rename(tasks)
-    return tasks
+    return materialize(HOME,rows,source,cached_only=cached_only)
 
 
 def image_id(tag):
@@ -93,11 +154,13 @@ def image_id(tag):
     return digest
 
 
-def warm(tasks,row,log):
+def warm(tasks,row,log,*,cached_only=False):
     """Same content-addressed base image used by the official evaluator."""
     check_source(tasks,row)
     src=tasks/row["id"]
     tag="plebench-task-"+row["id"]+":"+tree_hash(src/"environment")[:20]
+    if cached_only:
+        return dict(row,image=tag,docker_id=image_id(tag),compatibility=False,original_image=tag)
     env=_environment(SDK)
     env["DOCKER_DEFAULT_PLATFORM"]="linux/amd64"
     code="from eval.run import task_image; from pathlib import Path; import sys; assert task_image(Path(sys.argv[1]))==sys.argv[2]"
@@ -138,12 +201,12 @@ def probe(sdk,harbor,world,folder,log):
         raise RuntimeError("invalid probe")
 
 
-def prepare_one(home,tasks,row):
+def prepare_one(home,tasks,row,*,cached_only=False):
     from .worker import stage_world
     dest=home/"ready"/(row["id"]+".json")
     with (home/"logs"/(row["id"]+".log")).open("a") as log:
         try:
-            full=warm(tasks,row,log)
+            full=warm(tasks,row,log,cached_only=cached_only)
             with tempfile.TemporaryDirectory(dir=home) as td:
                 folder=Path(td)
                 world=stage_world(tasks,full,folder)

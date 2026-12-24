@@ -9,12 +9,12 @@ Follow the [runner and model setup](examples/devin.md) for isolated sessions, Do
 On a private Linux AMD64 runner with Git, Docker Compose, uv and [authorized PLE access](https://huggingface.co/datasets/google/physical-engineerings-last-exam), supply the Hugging Face read token privately and run
 
 ```sh
-./smater setup --jobs 2
+./smater setup --tasks 1 --jobs 1
 ./smater status
 ./smater run --tasks 1
 ```
 
-Give a separate model session its own task key and broker URL. Its clean clone uses `./smater next` and `./smater reply` with Python 3 alone. Run `./smater run` on the trusted runner to continue the queue after the pilot. Use `./smater report` to inspect progress. No task files or private model logs are hosted here.
+Prepare the first task on the trusted runner and have the private connection ready before starting its timer. The [limited-disk and SSH instructions](examples/devin.md) cover reusing a read-only snapshot, preparing one task at a time and connecting a fresh Devin VM. Give a separate solver session its own task key and broker URL. Its clean clone uses `./smater next` and `./smater reply` with Python 3 alone. Prepare each subsequent task before running it, or run `./smater setup` on a large runner before starting the full queue. Use `./smater report` to inspect progress. No task files or private model logs are hosted here.
 
 ## Other workflows
 

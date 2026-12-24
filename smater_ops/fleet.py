@@ -45,18 +45,20 @@ def status(home,rows):
     return data
 
 
-def prepare(home,workers,source):
-    tasks=prep.install(source)
+def prepare(home,workers,source,numbers=None,*,cached_only=False):
+    selected=set(numbers) if numbers else None
+    options={"cached_only":True} if cached_only else {}
+    tasks=prep.install(source,selected,**options)
     for sub in ("ready","logs"):
         (home/sub).mkdir(exist_ok=True)
     rows=prep.inventory()
     def one(row):
-        ok=prep.prepare_one(home,tasks,row)
+        ok=prep.prepare_one(home,tasks,row,**options)
         print(row["id"],"healthy" if ok else "failed",flush=True)
     with ThreadPoolExecutor(workers) as pool:
-        list(pool.map(one,rows))
+        list(pool.map(one,[r for i,r in enumerate(rows,1) if selected is None or i in selected]))
     print(json.dumps(status(home,rows)))
-    prep.ready(home,rows)
+    prep.ready(home,rows,selected=selected)
 
 
 def run_one(home,folder,stage_root):
@@ -88,7 +90,7 @@ def campaign(home,rows,args):
             continue
         if not args.retry and parent.is_dir() and any(parent.iterdir()):
             continue
-        prep.check_source(home/"dataset/tasks",row)
+        prep.check_source(prep.data_dir(home),row)
         todo.append((n,row))
     if not todo:
         print(json.dumps(status(home,rows)))
@@ -145,6 +147,8 @@ def main(argv=None):
     commands=p.add_subparsers(dest="command",required=True)
     build=commands.add_parser("prepare")
     build.add_argument("--snapshot",type=Path,help="Existing authorized SDK tasks directory")
+    build.add_argument("--tasks",type=int,nargs="+",choices=range(1,30),help="Prepare only these SDK task numbers")
+    build.add_argument("--cached-only",action="store_true",help="Require installed dependencies, local files and prebuilt images")
     build.add_argument("--jobs",type=int,choices=range(1,5),default=2)
     commands.add_parser("status")
     commands.add_parser("report")
@@ -171,7 +175,7 @@ def main(argv=None):
     with (home/"runner.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if a.command=="prepare":
-            prepare(home,a.jobs,a.snapshot)
+            prepare(home,a.jobs,a.snapshot,a.tasks,cached_only=a.cached_only)
             return
         rows=prep.inventory()
         if a.command=="run":
@@ -181,8 +185,8 @@ def main(argv=None):
         else:
             os.environ["DOCKER_DEFAULT_PLATFORM"]="linux/amd64"
             for row in rows:
-                prep.check_source(home/"dataset/tasks",row)
-            grade(prep.SDK,prep.HARBOR,home/"dataset/tasks",a.directory.absolute(),a.out.absolute(),
+                prep.check_source(prep.data_dir(home),row)
+            grade(prep.SDK,prep.HARBOR,prep.data_dir(home),a.directory.absolute(),a.out.absolute(),
                   a.judge_env.absolute() if a.judge_env else None,a.jobs,rows)
 
 

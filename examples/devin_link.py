@@ -1,0 +1,143 @@
+"""Operator-only link. Fixed Smater endpoints over a single outbound SSH session."""
+import argparse
+import http.client
+import inspect
+import json
+import re
+import shlex
+import subprocess
+
+
+def remote(port):
+    """Run on an isolated solver VM. Never listen on a network interface."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import json
+    import select
+    import sys
+
+    incoming=sys.stdin.buffer
+    outgoing=sys.stdout.buffer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def do_POST(self):
+            try:
+                size=int(self.headers.get("Content-Length","-1"))
+                auth=self.headers.get("Authorization","")
+                if (self.path not in ("/next","/reply") or not 0<=size<=150000
+                        or self.headers.get("Transfer-Encoding") or not auth.startswith("Bearer ")):
+                    return self.send_error(400)
+                body=self.rfile.read(size).decode("utf-8")
+                packet=json.dumps([self.path,auth[7:],body]).encode()
+                if len(packet)>1000000:
+                    return self.send_error(400)
+                outgoing.write(packet+b"\n")
+                outgoing.flush()
+                line=incoming.readline(32000008)
+                if not line.endswith(b"\n"):
+                    raise SystemExit(1)
+                code,data=line[:-1].split(b" ",1)
+                self.send_response(int(code))
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(data)))
+                self.send_header("Cache-Control","no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            except (ValueError,UnicodeError):
+                self.send_error(400)
+
+    class Server(HTTPServer):
+        def get_request(self):
+            sock,addr=super().get_request()
+            sock.settimeout(10)
+            return sock,addr
+
+    with Server(("127.0.0.1",port),Handler) as server:
+        print("SMATER-LINK",server.server_port,flush=True)
+        while True:
+            ready=select.select([server,incoming],[],[])[0]
+            if incoming in ready:
+                return
+            server.handle_request()
+
+
+def remote_command(port):
+    code=inspect.getsource(remote)+f"\nremote({int(port)})"
+    return shlex.join(["python3","-I","-u","-c",code])
+
+
+def ssh_command(session):
+    name=session.removeprefix("devin-")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}",name):
+        raise ValueError("use a Devin session ID only")
+    return ["ssh","-T","-a","-x","-o","ClearAllForwardings=yes","-o","ServerAliveInterval=30",
+            "-o","ServerAliveCountMax=3","-o","ControlMaster=no","-o","ControlPath=none",
+            "devin-"+name+"@ssh.devin.ai",remote_command(8938)]
+
+
+def exchange(line,port):
+    """Treat everything from the VM as untrusted, including the HTTP route."""
+    try:
+        route,token,body=json.loads(line)
+        if (route not in ("/next","/reply") or not re.fullmatch(r"[a-zA-Z0-9_-]{43}",token)
+                or not isinstance(body,str) or len(body.encode())>150000):
+            return 400,b"{}"
+        if not isinstance(json.loads(body),dict):
+            return 400,b"{}"
+    except (TypeError,ValueError,RecursionError):
+        return 400,b"{}"
+    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=30)
+    try:
+        conn.request("POST",route,body.encode(),{"Authorization":"Bearer "+token,
+                                                 "Content-Type":"application/json"})
+        reply=conn.getresponse()
+        if reply.status!=200:
+            return (reply.status if reply.status in (400,403) else 503),b"{}"
+        payload=reply.read(32000001)
+        if len(payload)>32000000 or b"\n" in payload:
+            return 503,b"{}"
+        return 200,payload
+    except (OSError,http.client.HTTPException):
+        return 503,b"{}"
+    finally:
+        conn.close()
+
+
+def read_ready(stream):
+    match=re.fullmatch(rb"SMATER-LINK ([0-9]{1,5})\n",stream.readline(128))
+    if not match:
+        raise RuntimeError("SSH did not start the isolated Python client. Leave the task stopped.")
+    return int(match[1])
+
+
+def relay(reader,writer,port):
+    while line:=reader.readline(1000002):
+        if len(line)>1000001 or not line.endswith(b"\n"):
+            raise ValueError("invalid SSH frame")
+        code,data=exchange(line,port)
+        writer.write(str(code).encode()+b" "+data+b"\n")
+        writer.flush()
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("session",help="fresh isolated Devin session ID (no URL or token)")
+    args=parser.parse_args()
+    with subprocess.Popen(ssh_command(args.session),stdin=subprocess.PIPE,stdout=subprocess.PIPE) as ssh:
+        try:
+            if read_ready(ssh.stdout)!=8938:
+                raise RuntimeError("unexpected remote port")
+            print("Private link ready. Keep open for this one session. Set SMATER_URL to http://127.0.0.1:8938 on the solver.",flush=True)
+            relay(ssh.stdout,ssh.stdin,8938)
+            raise SystemExit("SSH link closed.")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if ssh.poll() is None:
+                ssh.terminate()
+
+
+if __name__=="__main__":
+    main()

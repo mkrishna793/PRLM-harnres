@@ -16,7 +16,7 @@ from smater_rplm.codex_harbor import run_harbor
 from smater_rplm.codex_ple import safe_env,verify_capture
 from smater_rplm.ple_transport import PLEClient,MAX_FRAME
 from .audit import AuditGateway,export_trace,write_json,validate
-from .preparation import check_source,image_id
+from .preparation import check_source,data_dir,image_id
 
 
 def stage_world(tasks,row,dest):
@@ -63,7 +63,7 @@ if reason: raise ValueError(reason)
 async def solve(home,folder,row,sdk,harbor):
     if image_id(row["image"])!=row["docker_id"]:
         raise ValueError("cached image changed")
-    world=stage_world(home/"dataset/tasks",row,folder)
+    world=stage_world(data_dir(home),row,folder)
     for sub in ("controller","harbor"):
         (folder/sub).mkdir(mode=0o700)
     gateway=AuditGateway(folder)

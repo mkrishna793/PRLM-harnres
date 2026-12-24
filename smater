@@ -4,22 +4,30 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 case "${1:-help}" in
+  link)
+    shift
+    exec .venv/bin/python -m examples.devin_link "$@" ;;
   next|reply)
     exec python3 -m smater_ops.solver "$@" ;;
   setup)
     shift
+    if [[ " $* " == *" --cached-only "* ]]; then
+      exec .venv/bin/python -m smater_ops.fleet prepare "$@"
+    fi
     for exe in git docker uv; do
       command -v "$exe" >/dev/null || { echo "Missing $exe" >&2; exit 1; }
     done
     docker info >/dev/null
     docker compose version
     uv sync --locked --python 3.12
-    if [[ ! -d .smater/devin/dataset/tasks && " $* " != *" --snapshot "* ]]; then
+    if [[ ! -f .smater/devin/origin.json && " $* " != *" --snapshot "* ]]; then
       if ! command -v hf >/dev/null; then
         uv tool install huggingface_hub
         export PATH="$(uv tool dir --bin):$PATH"
       fi
-      hf auth whoami >/dev/null || { echo 'Run hf auth login with authorized PLE access.' >&2; exit 1; }
+      if [[ ! -d .smater/devin/dataset/tasks ]]; then
+        hf auth whoami >/dev/null || { echo 'Run hf auth login with authorized PLE access.' >&2; exit 1; }
+      fi
     fi
     exec .venv/bin/python -m smater_ops.fleet prepare "$@" ;;
   grade)
@@ -29,8 +37,9 @@ case "${1:-help}" in
   smoke)
     exec .venv/bin/python -m examples.devin_smoke ;;
   *)
-    echo "Runner: ./smater setup | status | run [--tasks 1] | report | export PATH | grade PATH --out DIR"
+    echo "Runner: ./smater setup [--tasks 1] | prepare [--cached-only] [--tasks 1] | status | run [--tasks 1] | report | export PATH | grade PATH --out DIR"
     echo "Solver: ./smater next [--full] | reply REQUEST_ID < decision.json"
+    echo "Optional private link from runner: ./smater link SESSION_ID"
     echo "Read examples/devin.md for access and isolation."
     [[ ${1:-help} == help || ${1:-} == --help ]] ;;
 esac
