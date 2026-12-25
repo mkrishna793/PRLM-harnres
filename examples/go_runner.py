@@ -63,7 +63,8 @@ def check(rows):
 
 
 class Runner:
-    def __init__(self,builds,floor):
+    def __init__(self,builds,floor,*,label="devin",port=8938):
+        self.label,self.port=label,port
         self.builds,self.floor=builds,floor
         self.out=prep.HOME/"queues"/uuid4().hex
         self.out.mkdir(parents=True,mode=0o700)
@@ -85,7 +86,8 @@ class Runner:
             f.flush()
             os.fsync(f.fileno())
         write_json(self.out/"latest.json",line)
-        print(json.dumps(event),flush=True)
+        if self.label=="devin":
+            print(json.dumps(event),flush=True)
 
     def launch(self,verb,n,row):
         if self.clean()!=self.commit:
@@ -109,10 +111,13 @@ class Runner:
                                      host_gib=host,docker_gib=docker))
                     return None
         elif verb=="run":
-            args+=["--model-label","devin"]
+            args+=["--model-label",self.label]
+            if self.port!=8938:
+                args+=["--port",str(self.port)]
         else:
             raise ValueError("unsupported job")
         env=dict(os.environ,DOCKER_DEFAULT_PLATFORM="linux/amd64",PYTHONUNBUFFERED="1",UV_OFFLINE="1")
+        env["SMATER_CAMPAIGN"]=self.label
         for key in ("HF_TOKEN","HUGGING_FACE_HUB_TOKEN","SMATER_TASK_KEY","SMATER_URL"):
             env.pop(key,None)
         with (self.out/f"{n:02d}-{verb}.log").open("a") as log:

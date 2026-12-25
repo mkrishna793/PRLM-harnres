@@ -2,6 +2,10 @@
 
 Smater is a Python harness for recursive engineering work. It tracks sources in SQLite, breaks dependent calculations into smaller jobs, and checks units, constraints and deliverables before completion.
 
+## Antigravity MCP
+
+[Phase 19](examples/phase19.md) connects the model selected in Antigravity to the local Smater scheduler over stdio. Use the dedicated solver workspace to start or resume a campaign. The Antigravity queue and credentials are separate from Devin.
+
 ## Start a 29-task engineering run
 
 For **one Devin chat and one SSH login**, use the [serial GO queue](examples/go.md). The Mac prepares tasks on demand and keeps task credentials local. Each task gets a fresh engineering environment. A reused chat retains conversation history, so label these results as a shared-session run.

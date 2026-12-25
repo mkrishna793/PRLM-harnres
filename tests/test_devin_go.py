@@ -75,7 +75,7 @@ class QueueTests(unittest.TestCase):
 
     def test_adopt_first_no_restart_or_mixed_decisions_then_sequential_29(self):
         self.attempt(1)
-        answer={"id":"a"*48,"answer":{"action":"plan"}}
+        answer={"id":"a"*48,"answer":{"action":"plan","jobs":[{"op":"files"}]}}
         for n in range(1,30):
             packet=self.wait_for("decision")
             self.assertEqual(packet["task_number"],n)
@@ -171,7 +171,7 @@ class QueueTests(unittest.TestCase):
                 self.assertEqual(frame.returncode,0,frame.stderr)
                 self.assertEqual(json.loads(frame.stdout)["task_number"],1)
                 self.assertNotIn(SECRET,frame.stdout+frame.stderr+client.read_text())
-                reply=send("reply","a"*48,body='{"action":"plan"}')
+                reply=send("reply","a"*48,body='{"action":"plan","jobs":[{"op":"files"}]}')
                 self.assertEqual(reply.returncode,0,reply.stderr)
                 self.assertEqual(json.loads(reply.stdout)["state"],"accepted")
                 self.assertNotEqual(send("grade").returncode,0)

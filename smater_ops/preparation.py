@@ -19,7 +19,7 @@ HARBOR=BASE/"harbor-env/bin/harbor"
 SDK_PIN="5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2"
 REVISION="b3857a3fea39a695e18f845d4a88f29442e96e75"
 REPO="google/physical-engineerings-last-exam"
-HOME=BASE/"devin"
+HOME=BASE/("antigravity" if os.environ.get("SMATER_CAMPAIGN")=="antigravity" else "devin")
 
 
 def checked(command,**kw):

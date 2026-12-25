@@ -4,6 +4,10 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 case "${1:-help}" in
+  mcp)
+    export SMATER_CAMPAIGN=antigravity
+    export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+    exec .venv/bin/python -E -s -u -m examples.antigravity_mcp ;;
   go)
     shift
     exec .venv/bin/python -m examples.devin_go "$@" ;;
@@ -44,6 +48,7 @@ case "${1:-help}" in
     echo "Solver: ./smater next [--full] | reply REQUEST_ID < decision.json"
     echo "Optional private link from runner: ./smater link SESSION_ID"
     echo "Single-chat serial queue: ./smater go SESSION_ID [--allow-builds] | go --check"
+    echo "Antigravity local MCP (stdio): ./smater mcp"
     echo "Read examples/devin.md for access and isolation."
     [[ ${1:-help} == help || ${1:-} == --help ]] ;;
 esac

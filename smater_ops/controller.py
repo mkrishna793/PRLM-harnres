@@ -14,9 +14,10 @@ from .quick import SCHEMA
 from .recipes import run_recipe
 from .recovery import FencedRemote, UncertainCall, interrupted, recover, patch_cell
 from .session import ManagedSession
+from .vision_turn import RULES,internal,visual
 
 _EXTRA = {"work","notebook","calc","trade","cite","manual"}
-_GUIDE = """
+_GUIDE = RULES+"""
 The first notebook row is a live index, not a job. Candidate hits are unverified.
 Before finish register all obligations with op work, items [{name,kind,title,needs?,target?}].
 Kinds source (bind or cite a fact), calc, trade (optional kernel and limits:[output names]), check (independent with save_as),
@@ -232,6 +233,12 @@ class EngineeringSession(ManagedSession):
         jobs=frame.answer.get("jobs")
         if not isinstance(jobs,list) or not all(isinstance(j,dict) for j in jobs):
             return super()._route(frame)
+        try:
+            jobs=[internal(job) for job in jobs]
+        except ValueError as exc:
+            return self._repair(frame,str(exc))
+        if sum(visual(j,frame.children) for j in jobs)>2:
+            return self._repair(frame,"Inspect at most two images per turn; split the plan. No tools ran.")
         if jobs and all(j.get("op") in ("notebook","manual","calc","trade","work","cite") for j in jobs):
             with self.rt.db.tx() as c:
                 past=c.execute("""SELECT task FROM waits JOIN jobs ON child=id WHERE parent=?

@@ -7,6 +7,7 @@ import threading
 import time
 
 from smater_ops.solver import post
+from smater_ops.vision_turn import VisionTurn
 
 
 def build_allowed(host_gib,docker_gib,floor):
@@ -15,10 +16,12 @@ def build_allowed(host_gib,docker_gib,floor):
 
 class TaskQueue:
     """Only authenticated next can advance. Never select a task from solver input."""
-    def __init__(self,home,rows,secret,launch,request=post,busy=None,record=None):
+    def __init__(self,home,rows,secret,launch,request=post,busy=None,record=None,*,label="devin",port=8938):
         if not rows or len({r["id"] for r in rows})!=len(rows):
             raise ValueError("invalid queue")
         self.home,self.rows,self.secret=Path(home),rows,secret
+        self.label=label
+        self.endpoint=f"http://127.0.0.1:{port}"
         self.launch,self.request,self.busy=launch,request,busy
         self.record=record or (lambda item:None)
         self.lock=threading.Lock()
@@ -27,6 +30,7 @@ class TaskQueue:
         self.proc=None
         self.outcomes={}
         self.ticket=None
+        self.turn=None
         self.current=None
         self.last_error=None
         self.paused=None
@@ -45,7 +49,7 @@ class TaskQueue:
         self.record(msg)
         self.outcomes[str(self.n)]=outcome
         self.n+=1
-        self.ticket=self.proc=self.current=self.last_error=None
+        self.ticket=self.turn=self.proc=self.current=self.last_error=None
         self.stage="idle"
         return msg
 
@@ -69,7 +73,7 @@ class TaskQueue:
             raise ValueError("insecure assignment")
         meta=json.loads(dispatch.read_text())
         if (meta.get("number")!=self.n or meta.get("attempt")!=folder.name or
-                meta.get("model_label")!="devin"):
+                meta.get("model_label")!=self.label):
             raise ValueError("unrelated assignment")
         token=json.loads(grant.read_text())["SMATER_TASK_KEY"]
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):
@@ -109,7 +113,7 @@ class TaskQueue:
                 self.current=folder
                 self.record(self._message("connected",attempt=folder.name))
             try:
-                payload=self.request("http://127.0.0.1:8938","next",token,{},local=True)
+                payload=self.request(self.endpoint,"next",token,{},local=True)
             except (OSError,ValueError):
                 if self.last_error is None:
                     self.last_error=time.monotonic()
@@ -118,8 +122,9 @@ class TaskQueue:
                 return wait
             self.last_error=None
             if payload.get("state")=="decision":
+                self.turn=VisionTurn(folder,payload)
                 self.ticket=(folder,payload["id"])
-                return dict(payload,task_number=self.n,total=len(self.rows))
+                return self.turn.packet(dict(payload,task_number=self.n,total=len(self.rows)))
             return wait
         if self.proc and rc is None:
             return wait
@@ -130,7 +135,7 @@ class TaskQueue:
         if any((f/"sealed.json").is_file() for f in folders):
             return self._closed("sealed")
         if folders:
-            if self.busy():
+            if self.busy() and not any((f/"failure.json").is_file() for f in folders):
                 return wait
             return self._closed("failed" if any((f/"failure.json").exists() for f in folders)
                                 else "unsealed")
@@ -158,4 +163,7 @@ class TaskQueue:
             if not token or not self.busy():
                 raise ValueError("assignment closed")
             self.ticket=None
-            return self.request("http://127.0.0.1:8938","reply",token,args,local=True)
+            routed=self.turn.route(args)
+            if routed is None:
+                return {"state":"revision_required","instruction":"Request next for the correction. No jobs ran."}
+            return self.request(self.endpoint,"reply",token,routed,local=True)
