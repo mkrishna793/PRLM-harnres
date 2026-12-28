@@ -65,7 +65,7 @@ def run_one(home,folder,stage_root):
     env={k:v for k,v in os.environ.items() if k in {
         "PATH","HOME","USER","LOGNAME","LANG","LC_ALL","TZ","TMPDIR","DOCKER_HOST",
         "DOCKER_CONFIG","DOCKER_CONTEXT","DOCKER_API_VERSION","XDG_RUNTIME_DIR","UV_CACHE_DIR",
-        "SMATER_CALLS","SMATER_TOKENS"}}
+        "SMATER_SOLVER_PREFIX","SMATER_CALLS","SMATER_TOKENS"}}
     env.update(DOCKER_DEFAULT_PLATFORM="linux/amd64",OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1")
     with (folder/"worker.log").open("x") as log:
         subprocess.run([sys.executable,"-B","-E","-s","-m","smater_ops.worker",
@@ -79,6 +79,16 @@ def campaign(home,rows,args):
         raise ValueError("use a clean Git checkout for matched client and controller")
     selected=set(args.tasks or range(1,len(rows)+1))
     active=prep.ready(home,rows,selected=selected)
+    continuation=getattr(args,"resume_review",None)
+    if continuation:
+        if len(selected)!=1 or not args.retry or args.jobs!=1:
+            raise ValueError("resume-review requires one explicit retry and one worker")
+        from .review_recovery import source_attempt
+        number=next(iter(selected))
+        previous=source_attempt(home/"attempts"/active[number-1]["id"],continuation,active[number-1])
+        dispatch=json.loads((previous/"dispatch.json").read_text())
+        if dispatch["model_label"]!=args.model_label or dispatch["number"]!=number:
+            raise ValueError("different campaign or task")
     if args.retry and not args.tasks:
         raise ValueError("name specific failed task numbers for retry")
     todo=[]
@@ -102,6 +112,8 @@ def campaign(home,rows,args):
     def one(item):
         n,row=item
         folder=new_attempt(home,row,args.retry)
+        if continuation:
+            write_json(folder/"resume-review.json",dict(attempt=continuation))
         token=broker.grant(row["id"],folder)
         outcome="interrupted"
         try:
@@ -116,6 +128,11 @@ def campaign(home,rows,args):
             except Exception as exc:
                 outcome="failed"
                 write_json(folder/"failure.json",dict(reason=type(exc).__name__))
+                from .checkpoints import capture,pending
+                try:
+                    if pending(folder) or (folder/"controller-error.log").exists():capture(folder)
+                except (OSError,ValueError,RuntimeError):
+                    write_json(folder/"checkpoint-error.json",dict(reconcile=True))
         finally:
             broker.end(token,outcome)
             (folder/"grant.json").unlink(missing_ok=True)
@@ -158,6 +175,8 @@ def main(argv=None):
     solve.add_argument("--port",type=int,default=8938)
     solve.add_argument("--tasks",type=int,nargs="+",choices=range(1,30))
     solve.add_argument("--retry",action="store_true")
+    solve.add_argument("--resume-review",metavar="ATTEMPT",
+                       help="Continue a checked context-overflow file review in a fresh worker")
     dump=commands.add_parser("export")
     dump.add_argument("directory",type=Path)
     dump.add_argument("--partial",action="store_true")

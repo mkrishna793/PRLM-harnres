@@ -18,9 +18,9 @@ def post(base,endpoint,token,data,local=False):
     if not addr.hostname or addr.username or addr.password or addr.query or addr.fragment:
         raise ValueError("expected a broker URL")
     if addr.scheme=="https":
-        client=http.client.HTTPSConnection(addr.hostname,addr.port,timeout=40)
+        client=http.client.HTTPSConnection(addr.hostname,addr.port,timeout=45)
     elif local and addr.scheme=="http" and addr.hostname=="127.0.0.1":
-        client=http.client.HTTPConnection(addr.hostname,addr.port,timeout=40)
+        client=http.client.HTTPConnection(addr.hostname,addr.port,timeout=45)
     else:
         raise ValueError("HTTPS required for remote calls")
     try:
@@ -33,6 +33,8 @@ def post(base,endpoint,token,data,local=False):
         if len(raw)>32_000_000:
             raise ValueError("oversize response")
         return json.loads(raw)
+    except http.client.HTTPException as exc:
+        raise ConnectionError(f"broker connection error: {type(exc).__name__}") from exc
     finally:
         client.close()
 

@@ -30,8 +30,12 @@ def _paths():
 
 def native_env(env):
     prefix = _paths()
-    if prefix:
-        env["PATH"] = str(prefix/"bin") + os.pathsep + env.get("PATH", os.defpath)
+    import sys
+    # The MCP launcher may use an absolute venv interpreter without activating it.
+    # Resolve provisioned workers there, never in the task's data room.
+    bins=[str(Path(sys.executable).parent)]
+    if prefix:bins.insert(0,str(prefix/"bin"))
+    env["PATH"]=os.pathsep.join(dict.fromkeys(bins+env.get("PATH",os.defpath).split(os.pathsep)))
     return env
 
 def _site(prefix):

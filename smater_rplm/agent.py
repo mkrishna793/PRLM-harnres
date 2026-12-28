@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import re
 
 from .actions import ALLOWED, Actions
 from .db import canonical
@@ -90,6 +91,57 @@ def _observed_cases(children):
     return ids
 
 
+def _notebook_refs(session, children):
+    """Return active, provenance-backed source refs from harness notebook rows."""
+    candidates = set()
+    for child in children:
+        if child.get("op") != "index":
+            continue
+        result = child.get("result")
+        if not isinstance(result, dict) or result.get("tool") != "notebook":
+            continue
+        facts = result.get("facts")
+        if not isinstance(facts, list):
+            continue
+        for fact in facts:
+            if isinstance(fact, dict) and isinstance(fact.get("ref"), str) and fact["ref"]:
+                candidates.add(fact["ref"])
+    if not candidates:
+        return set()
+    project_obj = getattr(session, "project", None)
+    db = getattr(project_obj, "db", None)
+    if db is None:
+        return set()
+    verified = set()
+    try:
+        with db.tx() as c:
+            exists = c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='eng_nodes'"
+            ).fetchone()
+            if not exists:
+                return set()
+            for ref in candidates:
+                row = c.execute(
+                    """SELECT 1 FROM eng_nodes n
+                       JOIN corpus_chunks t ON n.ref=t.ref
+                       JOIN corpus_files f ON n.path=f.path
+                       WHERE n.ref=? AND n.state='ACTIVE' AND n.kind='source'
+                         AND f.digest=n.digest LIMIT 1""",
+                    (ref,),
+                ).fetchone()
+                if row:
+                    verified.add(ref)
+    except Exception:
+        return set()
+    return verified
+
+
+def _cite_fail(session, frame, reason):
+    if hasattr(session, "_repair"):
+        return session._repair(frame, reason)
+    return Hold(reason)
+
+
 class Session:
     extra_tools = frozenset()
     flow_version = "phase9"
@@ -100,7 +152,8 @@ class Session:
 
     def __init__(self, root, workspace, *, gateway=None, model_id="local-handoff",
                  max_call_micros=0, limits=None, context_limit=28000,
-                 require=(), contract=None, max_steps=24, max_fanout=48):
+                 require=(), contract=None, max_steps=24, max_fanout=48,
+                 max_jobs=256, max_depth=8):
         root, workspace = Path(root).resolve(), Path(workspace).resolve()
         if root.is_relative_to(workspace) or workspace.is_relative_to(root):
             raise ValueError("input and private workspace must be disjoint")
@@ -127,10 +180,12 @@ class Session:
             if (not max(gateway.rates) and gateway.url.hostname not in ("localhost","127.0.0.1","::1")
                     and not isinstance(gateway,HostedModel)):
                 raise ValueError("Remote endpoints require a positive rate and cost budget")
+        self._active_job = None
         self.rt = Runtime(workspace, model=gateway, model_id=model_id,
             flow_id=self.flow_version+":"+ (self.contract.digest if self.contract else "plain"), context_limit=context_limit, output_limit=self.output_limit, packet_children=self._packet,
             limits=limits or {"tokens":300000,"calls":30,"cost_micros":0},
-            max_call_micros=max_call_micros, max_depth=8, max_steps=max_steps, max_fanout=max_fanout)
+            max_call_micros=max_call_micros, max_depth=max_depth, max_steps=max_steps,
+            max_fanout=max_fanout, max_jobs=max_jobs)
         self.actions = Actions(self.project,self.rt.memory)
         self.actions.contract=self.contract
         self.rt.operation("goal",tags=["manifest"])(self.goal)
@@ -148,6 +203,7 @@ class Session:
         self.actions.close()
 
     def _packet(self, children, job):
+        self._active_job = job
         if not children:
             return []
         visible = [dict(row) for row in children]
@@ -194,7 +250,7 @@ class Session:
     def decide(self,frame):
         mandatory=pins(frame.inputs,frame.children)
         cited={p["ref"] for p in mandatory}
-        observed=_seen(frame.children)|cited
+        observed=_seen(frame.children)|cited|_notebook_refs(self,frame.children)
         decision = frame.answer
         action = decision.get("action")
         if action=="hold":
@@ -203,11 +259,31 @@ class Session:
         if action=="finish":
             if auditor:
                 return verification.audit_finish(self,frame,observed)
+            # Admit exact rendered-page receipts for final citations only. They
+            # cannot grant permission to bind a value or replace a text pin.
+            for child in frame.children:
+                page=child["result"]
+                if (child.get("op")!="tool" or page.get("tool") not in ("focus","crop","view")
+                        or not page.get("image")):
+                    continue
+                ref=page.get("visual_ref")
+                match=re.fullmatch(r"visual:([0-9a-f]{64}):[0-9]+",ref) if isinstance(ref,str) else None
+                if match and page.get("ref")=="file:"+match[1]:
+                    observed.add(ref)
             refs = decision.get("refs")
-            if not isinstance(refs,list) or not set(refs).issubset(observed):
-                return Hold("unobserved evidence reference")
+            if not isinstance(refs,list):
+                return _cite_fail(self,frame,"unobserved evidence reference: refs must be a list")
+            if not all(isinstance(r,str) for r in refs):
+                return _cite_fail(self,frame,"Use a list of observed source ID strings in refs.")
+            missing = sorted(set(refs)-observed)
+            if missing:
+                sample = ", ".join(str(r) for r in missing[:6])
+                return _cite_fail(
+                    self,frame,
+                    f"unobserved evidence reference: {sample}; read or search first",
+                )
             if not refs and frame.evidence["inventory"]["value"]["files"]:
-                return Hold("a source reference is required")
+                return _cite_fail(self,frame,"A source reference is required. Search or read first, then finish with observed refs.")
             answer = decision["answer"]
             if not isinstance(answer,str) or not answer.strip():
                 return Hold("empty proposal")
@@ -303,10 +379,21 @@ class Session:
                 media += 1
             if job["op"]=="pin":
                 if job.get("ref") not in observed:
-                    return Hold("pin needs an observed text reference")
-            if job["op"] in ("solve","assure","reviewed") and (
-                    not isinstance(job.get("refs"),list) or not job["refs"] or not set(job["refs"])<=observed):
-                return Hold("an observed source reference is required")
+                    return _cite_fail(
+                        self,frame,
+                        f"pin needs an observed text reference: {job.get('ref')}; read or search first",
+                    )
+            if job["op"] in ("solve","assure","reviewed"):
+                job_refs = job.get("refs")
+                if not isinstance(job_refs,list) or not job_refs:
+                    return _cite_fail(self,frame,"an observed source reference is required")
+                missing = sorted(r for r in set(job_refs) if not isinstance(r,str) or r not in observed)
+                if missing:
+                    sample = ", ".join(str(r) for r in missing[:6])
+                    return _cite_fail(
+                        self,frame,
+                        f"an observed source reference is required; missing: {sample}; read or search first",
+                    )
             if job["op"]=="reviewed" and set(job)!={"op","name","refs"}:
                 return Hold("only a registered name and its source refs are accepted")
             if job["op"]=="issue":
@@ -320,8 +407,14 @@ class Session:
                 return Hold("apply requires an observed passing recipe")
             if job["op"]=="verify" and frame.evidence["inventory"]["value"]["files"]:
                 refs = observed
-                if any(rule["source"] not in refs for rule in job["spec"]["rules"]):
-                    return Hold("verification requires an observed source reference")
+                bad = [(rule.get("id"), rule.get("source")) for rule in job["spec"]["rules"]
+                       if rule["source"] not in refs]
+                if bad:
+                    sample = ", ".join(f"{rid or '?'}:{src}" for rid, src in bad[:4])
+                    return _cite_fail(
+                        self,frame,
+                        f"verification requires an observed source reference; unobserved rule(s): {sample}; read or search first",
+                    )
             if job["op"]=="goal":
                 offset=job.get("offset",0)
                 if "goal_digest" not in frame.inputs or type(offset)!=int or offset<0:

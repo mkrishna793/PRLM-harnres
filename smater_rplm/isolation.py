@@ -9,9 +9,12 @@ import base64
 import concurrent.futures
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import secrets
+import zlib
 
 from .ple_transport import Cancelled, ProtocolError
 
@@ -19,14 +22,23 @@ GUIDE = ("Remote Python spec {code,tests?,artifacts?:[absolute remote filenames]
          "timeout?:1..120 seconds}. Each call is fresh inside the task. Read /filesystem, "
          "use OUT (list of pathlib.Paths) to write requested files in order. Create parents. "
          "Use the requested destination. New PLE files may use /filesystem/, "
-         "/app/files/ or /app/output/. Only edit explicitly issued output templates. "
+         "/app/files/ or /app/output/ only where collected. Only edit explicitly issued output templates. "
          "Use assert statements in tests, executed after code with shared variables. "
          "On failure inspect output and correct code. Files may persist after failure. "
          "A PASS is execution feedback only.")
 _WORKER = Path(__file__).with_name('_isolate_worker.py').read_text(encoding='utf8')
 
 
-def _prepare(spec, allowed_paths, client, review=None):
+def _max_timeout():
+    raw = os.environ.get('SMATER_MAX_CELL_TIMEOUT', '120')
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 120
+    return max(120, min(300, value))
+
+
+def _prepare(spec, allowed_paths, client, review=None, *, uploads=None, reports=None):
     if type(spec) is not dict or spec.keys()-{'code','tests','timeout','artifacts'}:
         raise ValueError("Invalid cell specification")
     code, tests = spec.get('code'),spec.get('tests','')
@@ -42,9 +54,10 @@ def _prepare(spec, allowed_paths, client, review=None):
                 or not re.fullmatch('[0-9a-f]{64}',item['sha256'])):
                 raise ValueError("Invalid review manifest")
             paths.append(item.get('path'))
+    max_timeout = _max_timeout()
     timeout = spec.get('timeout',45)
-    if type(timeout) is not int or not 1 <= timeout <= 120:
-        raise ValueError('Expected timeout in 1..120s')
+    if type(timeout) is not int or not 1 <= timeout <= max_timeout:
+        raise ValueError(f'Expected timeout in 1..{max_timeout}s')
     if not isinstance(code,str) or not code.strip() or not isinstance(tests,str):
         raise ValueError('Supply code and optional tests as Python text')
     if tests and not tests.strip():
@@ -72,13 +85,28 @@ def _prepare(spec, allowed_paths, client, review=None):
         request['review']=[dict(path=p,size=item['size'],sha256=item['sha256'])
                            for p,item in zip(paths,review)]
         request['artifacts']=[]
+    if reports:
+        request["report_archive"]=reports
+    if re.search(r"\bsmater(?:\b(?!-)|_io\b|_eng\b|_docs\b|_reports\b)",code+"\n"+tests):
+        from .sdk import bundle
+        request["sdk_v2"]=bundle()
     payload = json.dumps(request,ensure_ascii=False,separators=(',',':')).encode()
-    if len(payload)>85000:
-        raise ValueError('Cell exceeds 85 KB. Split into smaller operations.')
-    # Only base64 plus constant supervisor source reaches the shell. Keep below
-    # Linux's 128 KiB per-argument limit even when the task path contains quotes.
-    command = ('cd / && exec /usr/bin/env -i PATH="$PATH" python3 -I -B -c '+
-               shlex.quote(_WORKER)+' '+base64.b64encode(payload).decode())
+    if len(payload)>2*1024*1024:
+        raise ValueError("Cell exceeds 2 MiB. Use document(build) or divide it into stages.")
+    # Preserve the original JSON wire form for small cells and virtual clients.
+    if len(payload)>85000 and not callable(getattr(client,'write_file',None)):
+        raise ValueError("Client lacks large-cell transport. Use document(build) or smaller cells.")
+    packed=payload if len(payload)<=85000 else zlib.compress(payload,3)
+    prefix='cd / && exec /usr/bin/env -i PATH="$PATH" python3 -I -B -c '+shlex.quote(_WORKER)+' '
+    arg=base64.b64encode(packed).decode()
+    if len(prefix.encode())+len(arg)>120000:
+        if not callable(getattr(client,"write_file",None)):
+            raise ValueError("Large cell requires task file transport. Use document(build).")
+        path="/tmp/smater-cell-"+secrets.token_hex(16)
+        if uploads is not None:
+            uploads.append((path,packed))
+        arg="@"+path+":"+hashlib.sha256(packed).hexdigest()
+    command=prefix+arg
     return request,command
 
 
@@ -130,7 +158,18 @@ async def execute(client, spec, *, allowed_paths=()):
 
 
 async def _execute(client,spec,allowed_paths,review):
-    request,command = _prepare(spec,allowed_paths,client,review)
+    uploads=[]
+    request,command = _prepare(spec,allowed_paths,client,review,uploads=uploads)
+    text=request['code']+'\n'+request['tests']
+    if (re.search(r"\breportlab\b|\b(?:docs|reports|smater_docs|smater_reports)\s*\.\s*build\b|\bfrom\s+smater\.(?:docs|reports)\s+import",text)
+            and callable(getattr(client,"write_file",None))):
+        from .report_runtime import install
+        archive=await install(client)
+        uploads=[]
+        request,command=_prepare(spec,allowed_paths,client,review,uploads=uploads,reports=archive)
+    for path,packed in uploads:
+        if await client.write_file(path,packed)!=len(packed):
+            raise ValueError("Cell transfer incomplete, code did not run")
     deadline = request['timeout']+4
     try:
         response = await asyncio.wait_for(client.exec(command,timeout_sec=deadline),deadline+6)
@@ -150,9 +189,81 @@ class RemoteKernel:
     def __init__(self, client, loop, *, allowed_paths=(), products=None):
         self.client,self.loop,self.allowed_paths = client,loop,tuple(allowed_paths)
         self.products=products
+        self._stats = {"cells": 0, "passes": 0, "failures": 0, "timeouts": 0, "reviews": 0}
+
+    def stats(self):
+        """Return lightweight execution telemetry for this remote kernel."""
+        return dict(self._stats)
+
+    def document_bytes(self,item):
+        """Read only manifest-bound files, with a size and SHA check at the caller."""
+        if not 0<item["size"]<=128<<20:raise ValueError("invalid document size")
+        async def fetch():
+            limit=min(7_000_000,self.client.limits.get("max_read_bytes",7_000_000))
+            if item["size"]<=limit:
+                return await self.client.read_file(item["path"])
+            # A single file can exceed the RPC frame limit. Keep each reply bounded.
+            out=bytearray()
+            width=min(384000,self.client.limits.get("max_output_bytes",65536)*3//5)
+            if width<512:raise ValueError("insufficient document readback limit")
+            for start in range(0,item["size"],width):
+                code=("import base64; f=open("+repr(item["path"])+",'rb'); "
+                      f"f.seek({start}); print(base64.b64encode(f.read({width})).decode())")
+                reply=await self.client.exec("python3 -IB -c "+shlex.quote(code),timeout_sec=30)
+                if reply.get("exit_code")!=0 or reply.get("truncated"):
+                    raise ValueError("incomplete document readback")
+                out.extend(base64.b64decode(reply["output"].strip(),validate=True))
+            return bytes(out)
+        future=asyncio.run_coroutine_threadsafe(fetch(),self.loop)
+        try:data=future.result(timeout=180)
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            raise ProtocolError("lost document readback") from None
+        if len(data)!=item["size"]:raise ValueError("changed document length")
+        return data
+
+    def _stage_documents(self,spec,token,blobs):
+        # Preflight the final allowed output paths before sending bounded data cells.
+        paths=spec.get("artifacts",[])
+        allowed=self.products.allow(paths) if self.products else self.allowed_paths
+        _prepare(spec,allowed,self.client)
+        for i,data in enumerate(blobs):
+            for start in range(0,len(data),36000):
+                part=base64.b64encode(data[start:start+36000]).decode()
+                init=("stage.mkdir(mode=0o700,exist_ok=True)\n" if start==0 else "")
+                code=("import base64,os\nfrom pathlib import Path\n"
+                      f"stage=Path('/tmp/smater-doc-{token}')\n"+init+
+                      "assert not stage.is_symlink()\n"
+                      f"p=stage/{str(i)!r}\nassert not p.is_symlink()\n"
+                      f"with p.open({'ab' if start else 'wb'!r}) as fp:fp.write(base64.b64decode({part!r}))")
+                part_result=self._submit(dict(code=code,tests=f"assert p.stat().st_size=={min(len(data),start+36000)}"),None)
+                if part_result.get("tests")!="PASS":
+                    raise ValueError("failed to stage document bytes")
 
     def __call__(self, spec):
-        return self._submit(spec,None)
+        entry=getattr(self,"document_payloads",{}).pop(hashlib.sha256(spec.get("code","").encode()).hexdigest(),None)
+        if entry:self._stage_documents(spec,*entry)
+        result=self._submit(spec,None)
+        files=result.get("artifacts")
+        if files and result.get("status")=="PASS" and getattr(self,"triage",None) is not None:
+            sources=["/"+r["path"] for r in self.triage.rows if r["path"].startswith(("filesystem/","app/files/"))]
+            # Verify the immutable manifest again in a different, read-only task call.
+            code=("from smater import verify\nimport json\n"
+                  "for path in OUT:\n    path.read_bytes()\n"
+                  f"inputs={sources!r}\n"
+                  f"rules={getattr(self.triage,'delivery_rules',{})!r}\n"
+                  "assert all(sum(p.name==name for p in OUT)==1 for name in rules), 'missing or ambiguous declared evidence output'\n"
+                  "reports=[verify.inspect_room(p,inputs,contract=rules.get(p.name)) for p in OUT if p.name in rules or p.suffix.lower() in "
+                  "('.json','.md','.zip','.xlsx','.xlsm','.csv','.tsv')]\n"
+                  "print(json.dumps(reports)[:3800])")
+            checked=self._submit(dict(code=code,tests="assert all(r['ok'] for r in reports), reports",timeout=90),files)
+            ok=(checked.get("status")=="PASS" and checked.get("tests")=="PASS" and
+                checked.get("readback")==[a["sha256"] for a in files])
+            result["sanity"]={"passed":ok,"details":checked.get("output","")[:1200]}
+            if not ok:
+                result.update(status="FAIL",tests="FAIL",artifacts=[],
+                   output="Artifact sanity gate failed: "+checked.get("output","")[:1500])
+        return result
 
     def review(self,spec,artifacts):
         """Check ordinary Python reads in the review cell. This is not attestation.
@@ -178,7 +289,22 @@ class RemoteKernel:
         call = _execute(self.client,spec,allowed,review)
         future = asyncio.run_coroutine_threadsafe(call,self.loop)
         try:
-            return future.result(timeout=135)
+            result = future.result(timeout=_max_timeout() + 15)
         except concurrent.futures.TimeoutError:
             future.cancel()
+            self._stats["cells"] += 1
+            self._stats["timeouts"] += 1
+            self._stats["failures"] += 1
+            if review is not None:
+                self._stats["reviews"] += 1
             raise
+        self._stats["cells"] += 1
+        if review is not None:
+            self._stats["reviews"] += 1
+        if result.get("timed_out"):
+            self._stats["timeouts"] += 1
+        if result.get("status") == "PASS":
+            self._stats["passes"] += 1
+        else:
+            self._stats["failures"] += 1
+        return result

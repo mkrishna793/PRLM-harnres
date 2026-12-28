@@ -40,6 +40,31 @@ def _name(s):
         raise ValueError('expected a short engineering field name')
     return s
 
+def validate_bind_shape(items):
+    """Validate before dispatch. The graph still verifies the exact source span."""
+    if not isinstance(items,list) or not 1 <= len(items) <= 32:
+        raise ValueError("bind needs 1..32 items with name, ref, quote")
+    for i,item in enumerate(items):
+        if not isinstance(item,dict):
+            raise ValueError(f"bind item {i} requires an object with name, ref, quote")
+        _name(item.get("name"))
+        ref, quote = item.get("ref"), item.get("quote")
+        if "refs" in item or not isinstance(ref,str) or not ref.strip():
+            raise ValueError(f"bind item {i} requires one observed ref and verbatim quote. "
+                             "Use search/read, then bind(items=[{name,ref,quote}]). "
+                             "Use memo for notes with multiple refs.")
+        if not isinstance(quote,str) or not quote.strip() or len(quote)>512:
+            raise ValueError(f"bind item {i} needs a verbatim quote of 1..512 characters from that ref")
+        if "offset" in item and (type(item["offset"]) is not int or item["offset"]<0):
+            raise ValueError(f"bind item {i} offset must be a nonnegative integer")
+
+
+def validate_bind_items(items, observed):
+    validate_bind_shape(items)
+    if any(item["ref"] not in observed for item in items):
+        raise ValueError("bind needs an observed source ref and exact quote. Read or search first")
+
+
 def _quantity(quote, unit):
     m=_NUMBER.fullmatch(quote)
     if not m or not all(isinstance(u,str) and _UNIT.fullmatch(u) and
@@ -102,8 +127,7 @@ class EngineeringGraph:
         return dict(status='CANDIDATES',hits=hits[:limit],next=offset+limit if len(hits)>limit else None)
 
     def bind(self, items, observed):
-        if not isinstance(items,list) or not 1<=len(items)<=32:
-            raise ValueError('bind 1..32 records')
+        validate_bind_items(items, observed)
         with self.db.tx() as c:
             self._refresh(c)
             bound=[]
@@ -148,7 +172,7 @@ class EngineeringGraph:
                     conflicts=[r[0] for r in c.execute("""SELECT DISTINCT name FROM eng_nodes WHERE
                     state='CONFLICT' AND id IN (SELECT value FROM json_each(?))""",(canonical(bound),))])
 
-    def source_map(self,offset=0,limit=12):
+    def source_map(self,offset=0,limit=12,path=None):
         """Count candidate regions per file. Binding one value never certifies a page."""
         if type(limit)!=int or not 1<=limit<=40 or type(offset)!=int or offset<0:
             raise ValueError('invalid inventory page')
@@ -164,6 +188,10 @@ class EngineeringGraph:
                     coalesce(r.unbound,0) unbound
                 FROM corpus_files f LEFT JOIN regions r ON r.path=f.path
                 ORDER BY (f.status!='indexed') DESC,unbound DESC,f.path""")]
+        if path is not None:
+            rows=[row for row in rows if row["path"]==path]
+            if not rows:
+                raise ValueError("Use the exact indexed path from files() for source_map(path=...)")
         return dict(files=rows[offset:offset+limit],count=len(rows),
                     next=offset+limit if len(rows)>offset+limit else None,
                     needs_attention=sum(r['status']!='indexed' or r['unbound']>0 for r in rows))

@@ -101,7 +101,11 @@ def _electrical(engine, model, p, start, stop, variable):
     if model == "divider_dc":
         sweep = f"dc V1 0 {v} {v / 20}"
     elif model == "rc_ac":
-        sweep = f"ac dec 20 {start} {stop}"
+        # Xyce and ngspice round a nominal four-decade count down on some ratios.
+        # Pad the command bound by much less than one step; still verify
+        # the actual emitted final sample against the original requested stop.
+        upper = stop * (1 + 1e-10)
+        sweep = f"ac dec 20 {start} {upper}"
     else:
         sweep = f"tran {stop / 500} {stop} 0 {stop / 500} uic"
     if engine == "pyspice":
@@ -139,7 +143,12 @@ end Heater;
 
 def _run(command, cwd):
     # Isolate the solver and any compiler children. Do not retain solver logs.
-    with subprocess.Popen(command, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL,
+    env=os.environ.copy()
+    if Path(command[0]).name=="omc":
+        env["PATH"]=str(Path(command[0]).parent)+os.pathsep+env.get("PATH",os.defpath)
+    elif len(command)>3 and Path(command[2]).name=="_ompython.py":
+        env["PATH"]=str(Path(command[3])/"bin")+os.pathsep+env.get("PATH",os.defpath)
+    with subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         try:
             code = proc.wait(timeout=60)
@@ -199,7 +208,9 @@ def execute(engine: str, spec: dict) -> dict:
         binary = shutil.which(_BINARIES[engine])
         if not binary:
             raise ValueError(f"{_BINARIES[engine]} executable unavailable on PATH")
-        binary = os.path.abspath(binary)
+        # OpenModelica resolves its libraries relative to the program's real
+        # prefix, including when a venv exposes the executable via a symlink.
+        binary = os.path.realpath(binary) if engine=="openmodelica" else os.path.abspath(binary)
         with TemporaryDirectory(prefix="simulation-") as tmp:
             cwd = Path(tmp)
             if engine == "openmodelica":

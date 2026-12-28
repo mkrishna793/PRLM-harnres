@@ -262,20 +262,43 @@ def _tiles(path, page, box):
     return [crop for _,crop in sorted(ranked)[:8]]
 
 
+_TESSDATA_DIRS = (
+    "/opt/homebrew/share/tessdata",
+    "/usr/local/share/tessdata",
+    "/usr/share/tesseract-ocr/5/tessdata",
+    "/usr/share/tesseract-ocr/4.00/tessdata",
+    "/usr/share/tessdata",
+)
+
+
+def _tessdata_dir():
+    if "TESSDATA_PREFIX" in os.environ:
+        folder = os.environ["TESSDATA_PREFIX"]
+        return folder if folder and (Path(folder) / "eng.traineddata").is_file() else None
+    for candidate in _TESSDATA_DIRS:
+        if (Path(candidate) / "eng.traineddata").is_file():
+            return candidate
+    return None
+
+
 def _ocr(path, page, box):
     from .documents import crop
     from PIL import Image
-    folder = os.environ.get("TESSDATA_PREFIX")
-    if not folder or not (Path(folder)/"eng.traineddata").is_file():
+    folder = _tessdata_dir()
+    if not folder:
         return dict(status="UNAVAILABLE", issue="local English Tesseract data required")
     w, h = box[2]-box[0], box[3]-box[1]
     dpi = min(300, math.floor(72*1400/max(w,h))) if path.suffix == ".pdf" else 72
-    if dpi < 72 or (path.suffix != ".pdf" and max(w,h)>1400):
+    if dpi < 72:
         raise ValueError("select a smaller OCR crop")
     data = crop(path,page,box,dpi)
     try:
         with Image.open(io.BytesIO(data)) as image:
             rgb = image.convert("RGB")
+            if path.suffix != ".pdf" and max(rgb.width, rgb.height) > 1400:
+                scale = 1400 / max(rgb.width, rgb.height)
+                new_size = (max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale)))
+                rgb = rgb.resize(new_size, Image.Resampling.LANCZOS)
             pix = pymupdf.Pixmap(pymupdf.csRGB,rgb.width,rgb.height,rgb.tobytes(),False)
         pix.set_dpi(dpi,dpi)
         raw = pix.pdfocr_tobytes(language="eng", tessdata=folder)

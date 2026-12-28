@@ -67,6 +67,9 @@ async def solve(home,folder,row,sdk,harbor):
     for sub in ("controller","harbor"):
         (folder/sub).mkdir(mode=0o700)
     gateway=AuditGateway(folder)
+    if gateway.quality_review:
+        from .reasoning import LOCAL_CALLS
+        os.environ.setdefault("SMATER_CALLS",str(LOCAL_CALLS))
     route="/"+secrets.token_urlsafe(32)
     connected=finished=False
 
@@ -78,7 +81,11 @@ async def solve(home,folder,row,sdk,harbor):
         connected=True
         client=PLEClient(ws)
         try:
-            await run_ple(client,folder/"controller",gateway=gateway)
+            if (folder/"resume-review.json").exists():
+                from .review_recovery import restore
+                await run_ple(client,folder/"controller",gateway=gateway,restore=restore,capture_paths=row['deliverables'])
+            else:
+                await run_ple(client,folder/"controller",gateway=gateway,capture_paths=row['deliverables'])
             finished=client.finished and not client.cancelled
         except Exception:
             (folder/"controller-error.log").write_text(traceback.format_exc())

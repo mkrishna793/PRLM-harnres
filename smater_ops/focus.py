@@ -24,9 +24,17 @@ class GoalView(ContextBuilder):
     def build(self,*,frame,**kwargs):
         inputs=frame["inputs"]
         question=inputs.get("question","")
-        if (not inputs.get("subtask") and not inputs.get("role") and frame["op"]=="reason"
-                and len(frame["children"])>1 and len(question.encode())>1800):
+        qbytes=len(question.encode("utf-8"))
+        is_child=bool(inputs.get("subtask") or inputs.get("role"))
+        should_abridge=(
+            frame["op"]=="reason" and (
+                (is_child and qbytes>1800)
+                or (not is_child and len(frame["children"])>1 and qbytes>1800)
+                or (not is_child and qbytes>9000)
+            )
+        )
+        if should_abridge:
             inputs=dict(inputs,question=outline(question),abridged=True,goal_characters=len(question),
-                        retrieve="notebook(section=goal,offset=0) for exact pages")
+                        retrieve="Use notebook.discovery and notebook(section=goal,offset) only for missing pages.")
             frame=dict(frame,inputs=inputs)
         return super().build(frame=frame,**kwargs)

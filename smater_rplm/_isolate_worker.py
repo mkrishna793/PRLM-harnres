@@ -20,6 +20,31 @@ CELL = """
 import json, resource, sys, os
 from pathlib import Path
 spec = json.load(sys.stdin)
+if "report_archive" in spec:
+    import zipfile,io,hashlib,tempfile
+    name,digest=spec.pop("report_archive")
+    data=Path(name).read_bytes()
+    if hashlib.sha256(data).hexdigest()!=digest:
+        raise ValueError("ReportLab bundle integrity failure")
+    report_root=tempfile.TemporaryDirectory(prefix="smater-report-",dir=str(Path.cwd()))
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        bundle.extractall(report_root.name)
+    sys.path.insert(0,report_root.name)
+    del data
+if "sdk_v2" in spec:
+    import types,zlib,base64
+    sdk=types.ModuleType("smater")
+    sdk.__version__="2.1.0"
+    for name,source in json.loads(zlib.decompress(base64.b64decode(spec.pop("sdk_v2")))).items():
+        module=types.ModuleType(name)
+        module._TASK=True
+        import hashlib as _sha
+        module._revision=_sha.sha256(source.encode()).hexdigest()
+        exec(compile(source,"<"+name+">","exec"),module.__dict__)
+        sys.modules[name]=module
+        setattr(sdk,dict(smater_eng="eng",smater_io="io",v2_checks="verify",smater_docs="docs",smater_reports="reports")[name],module)
+    sdk.opt=sdk.eng
+    sys.modules["smater"]=sdk
 def cap(kind, amount):
     hard = resource.getrlimit(kind)[1]
     n = min(hard,amount) if hard != resource.RLIM_INFINITY else amount
@@ -69,31 +94,39 @@ receipt.write_text('completed')
 
 
 def artifact(path):
-    """Open each component without following links, including the leaf."""
+    """Inspect a regular file by descriptor. Recheck the leaf after hashing."""
+    def identity(s):
+        return (s.st_dev, s.st_ino, s.st_mode, s.st_nlink, s.st_uid, s.st_gid,
+                s.st_size, s.st_mtime_ns, s.st_ctime_ns)
     p = Path(path)
-    if not p.is_absolute() or str(p)!=path or '..' in p.parts:
+    if not p.is_absolute() or str(p) != path or '..' in p.parts:
         raise ValueError("Invalid absolute output")
     directory = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
-    parent = os.open('/',directory)
+    parent = os.open('/', directory)
     try:
         for name in p.parts[1:-1]:
-            child = os.open(name,directory,dir_fd=parent)
+            child = os.open(name, directory, dir_fd=parent)
             os.close(parent)
             parent = child
-        info = os.stat(p.name,dir_fd=parent,follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 128*1024**2:
+        entry = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISREG(entry.st_mode) or not 0 < entry.st_size <= 128*1024**2:
             raise ValueError("Output must be a nonempty regular file: "+path)
         fd = os.open(p.name, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, 'rb') as stream:
+            key = identity(entry)
+            if identity(os.fstat(fd)) != key:
+                raise ValueError("Output changed before inspection: "+path)
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(256*1024), b''):
+                digest.update(block)
+                if stream.tell() > entry.st_size:
+                    raise ValueError("Output grew during inspection: "+path)
+            end = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
+            if key != identity(os.fstat(fd)) or key != identity(end) or stream.tell() != entry.st_size:
+                raise ValueError("Output changed during inspection: "+path)
+            return dict(path=path, size=entry.st_size, sha256=digest.hexdigest())
     finally:
         os.close(parent)
-    with os.fdopen(fd,'rb') as f:
-        digest = hashlib.sha256()
-        for block in iter(lambda:f.read(256*1024), b''):
-            digest.update(block)
-        final = os.fstat(f.fileno())
-        if final != info or final.st_ctime_ns != info.st_ctime_ns or f.tell()!=info.st_size:
-            raise ValueError("Output changed during inspection: "+path)
-    return dict(path=path,size=info.st_size,sha256=digest.hexdigest())
 
 
 def revision(path):
@@ -167,9 +200,14 @@ def run_cell(spec, scratch):
     ok = not timeout and proc.returncode==0 and stage==b'completed'
     tests = ('SKIPPED' if not spec['tests'] else 'PASS' if ok else
              'FAIL' if stage==b'tests' else 'NOT_RUN')
+    output_text = buf.decode('utf8','replace')
+    if timeout:
+        output_text = f"[TIMEOUT after {spec['timeout']}s — split heavy work using /tmp checkpoints]\n" + output_text
+    elif not ok and stage == b'tests':
+        output_text = "[TESTS FAILED]\n" + output_text
     result = dict(status='PASS' if ok else 'FAIL',tests=tests,
                   exit_code=proc.returncode,timed_out=timeout,truncated=length>8192,
-                  output=buf.decode('utf8','replace'),artifacts=[])
+                  output=output_text,artifacts=[])
     if ok:
         try:
             for path in spec['artifacts']:
@@ -185,5 +223,18 @@ def run_cell(spec, scratch):
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='smater-',dir='/tmp') as work:
-        request = json.loads(base64.b64decode(sys.argv[1]))
+        import zlib
+        arg=sys.argv[1]
+        if arg.startswith('@'):
+            name,digest=arg[1:].split(':')
+            path=Path(name)
+            try:
+                packed=path.read_bytes()
+            finally:
+                path.unlink(missing_ok=True)
+            if hashlib.sha256(packed).hexdigest()!=digest:
+                raise ValueError("cell transport checksum mismatch")
+        else:
+            packed=base64.b64decode(arg,validate=True)
+        request=json.loads(packed if packed.startswith(b'{') else zlib.decompress(packed))
         print(json.dumps(run(request,work),ensure_ascii=False))

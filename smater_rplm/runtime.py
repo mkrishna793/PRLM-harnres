@@ -1,4 +1,5 @@
 """Deterministic dispatch with one optional reasoning callback. No provider dependency."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from time import monotonic
 from typing import Callable
@@ -8,6 +9,13 @@ from .context import ContextBuilder, ContextOverflow
 from .db import Database, canonical
 from .memory import Memory
 from .scheduler import Guardrail, Scheduler, Task
+
+PARALLEL_SAFE_OPS = frozenset({
+    "files", "search", "read", "survey", "candidates", "source_map",
+    "facts", "coverage", "atlas", "focus", "crop", "view", "cad",
+    "clearance", "spatial", "independent", "feasible", "guide", "manual",
+    "notebook", "engine_info",
+})
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,7 @@ class Frame:
     evidence: dict
     children: list[dict]
     answer: dict | None
+    job_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,10 +93,34 @@ class Runtime:
     def run(self, task, *, time_limit=None):
         deadline = None if time_limit is None else monotonic() + time_limit
         root = self.scheduler.submit(self._stamp(task))
-        while (job := self.scheduler.next_ready(root)) is not None:
+        while True:
+            if hasattr(self.scheduler, "ready_batch"):
+                batch = self.scheduler.ready_batch(root, limit=4)
+            else:
+                j = self.scheduler.next_ready(root)
+                batch = [] if j is None else [j]
+            if not batch:
+                break
             if deadline is not None and monotonic() >= deadline:
                 raise TimeoutError(f"Dispatch deadline reached. Resume job {root}")
-            self._dispatch(job)
+            if len(batch) >= 2:
+                safe = []
+                for jid in batch:
+                    view = self.scheduler.get(jid)
+                    spec = view["task"]
+                    op = self._ops.get(spec["op"])
+                    if (op is not None and not op.reasoning and spec["op"] == "tool"
+                            and spec["inputs"].get("op") in PARALLEL_SAFE_OPS):
+                        safe.append(jid)
+                    else:
+                        break
+                if len(safe) >= 2:
+                    with ThreadPoolExecutor(max_workers=min(4, len(safe))) as pool:
+                        futures = [pool.submit(self._dispatch, jid) for jid in safe]
+                        for fut in futures:
+                            fut.result()
+                    continue
+            self._dispatch(batch[0])
         return self.scheduler.get(root)
 
     def _dispatch(self, job):
@@ -166,7 +199,7 @@ class Runtime:
         try:
             if op.reasoning and size is None:
                 raise Guardrail("invalid model reply")
-            frame = Frame(spec["inputs"], evidence, children, answer)
+            frame = Frame(spec["inputs"], evidence, children, answer, job)
             outcome = op.handler(frame)
             if isinstance(outcome, Plan):
                 if any(t.op not in op.children for t in outcome.children):

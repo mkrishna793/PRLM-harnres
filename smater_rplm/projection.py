@@ -113,6 +113,14 @@ def project_results(rows, capacity, *, inputs=None, adaptive=False, recent_ids=N
     if recent_ids is None and rows and rows[-1].get("op") in ("recall", "goal"):
         recent.add(rows[-1]["id"])
 
+    # Only a trusted index produced by EngineeringSession can designate a join.
+    batch=set()
+    if rows and rows[0].get("op")=="index" and rows[0].get("id")=="notebook":
+        batch.add("notebook")
+        ids=rows[0]["result"].get("latest_batch",[])
+        if isinstance(ids,list) and 1<len(ids)<=16 and all(isinstance(v,str) for v in ids):
+            batch=set(ids) & {r["id"] for r in rows[1:]}
+            batch.add("notebook")
     # These identifiers and decisions must survive even when a report is huge.
     mandatory = ("image", "archived", "pin", "pins", "pins_elsewhere_in_context",
                  "status", "ok")
@@ -124,7 +132,7 @@ def project_results(rows, capacity, *, inputs=None, adaptive=False, recent_ids=N
         result = _unique_pins(original["result"], seen)
         full = {**original, "result": result}
         risks = _risks(result)
-        rank = _priority(full, risks, question, recent)
+        rank = 7 if original["id"] in batch else _priority(full, risks, question, recent)
         receipt = {k: result[k] for k in mandatory if k in result}
         receipt.update({k: result[k] for k in handles
                         if isinstance(result.get(k), (str, int))})
@@ -144,7 +152,8 @@ def project_results(rows, capacity, *, inputs=None, adaptive=False, recent_ids=N
         raise ContextOverflow(capacity - remaining, capacity)
     if adaptive:
         active = sum(rank == 5 for rank, _, _ in candidates)
-        remaining = min(remaining, 6000 + 2000 * min(active, 6))
+        protected=sum(_size(row)-_size(out[i]) for rank,i,row in candidates if rank==7)
+        remaining = min(remaining, max(protected,6000 + 2000 * min(active, 6)))
 
     def upgrade(i, row):
         nonlocal remaining
@@ -159,7 +168,7 @@ def project_results(rows, capacity, *, inputs=None, adaptive=False, recent_ids=N
     # A requested page takes precedence over optional labels on stale receipts.
     ordered = sorted(candidates, reverse=True)
     for rank, i, full in ordered:
-        if rank == 6 and upgrade(i, full):
+        if rank >= 6 and upgrade(i, full):
             continue
         result = full["result"]
         if "tool" in result:

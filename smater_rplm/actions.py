@@ -181,6 +181,20 @@ class Actions:
         try:
             out = self._dispatch(op,args)
             raw = canonical(out).encode()
+            if op=="search" and len(raw)>3500:
+                # A long snippet must not hide the handles needed to batch reads.
+                # Keep all ranked references, then whole labels and excerpts as fit.
+                hits=[{"ref":item["ref"]} for item in out["hits"]]
+                summary=dict(tool=op,hits=hits,truncated=True,blob=self.memory.put_blob(raw),
+                             hint="Use read(ref) or recall(job,offset) for full excerpts.")
+                remaining=3350-len(canonical(summary).encode())
+                for key in ("path","anchor","snippet"):
+                    for hit,original in zip(hits,out["hits"]):
+                        cost=len(canonical({key:original[key]}).encode())-1
+                        if cost<=remaining:
+                            hit[key]=original[key]
+                            remaining-=cost
+                return summary
             if len(raw)>3500:
                 handle = self.memory.put_blob(raw)
                 out = {"truncated":True, "blob":handle,

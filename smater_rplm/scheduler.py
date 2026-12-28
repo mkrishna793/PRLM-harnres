@@ -174,7 +174,11 @@ class Scheduler:
             depth[u] = max((depth[v]+1 for v in deps), default=0)
             closure[u] = {u}.union(*(closure[v] for v in deps))
             if depth[u] > self.depth or len(deps) > self.fanout or len(closure[u]) > self.max_jobs:
-                raise Guardrail("depth, fan-out or descendant limit")
+                raise Guardrail(
+                    f"depth, fan-out or descendant limit "
+                    f"(depth={depth[u]}/{self.depth}, fanout={len(deps)}/{self.fanout}, "
+                    f"jobs={len(closure[u])}/{self.max_jobs})"
+                )
         states = {row[0] for row in c.execute(
             "SELECT status FROM jobs JOIN waits ON child=id WHERE parent=?", (parent,))}
         if "STALE" in states:
@@ -185,6 +189,42 @@ class Scheduler:
             status = "READY" if states == {"DONE"} else "WAITING"
             c.execute("UPDATE jobs SET status=? WHERE id=?", (status, parent))
         self.db.event(c, "job.join", {"parent":parent, "children":children})
+
+    def capacity(self, job, *, reserve_fanout=0, reserve_jobs=0):
+        """Return live depth, fan-out, closure job count, and ordinary free capacity."""
+        with self.db.tx() as c:
+            self._refresh(c)
+            view = self._view(c, job)
+            rows = c.execute("""WITH RECURSIVE component(id) AS (
+                SELECT ? UNION SELECT child FROM live_waits JOIN component ON parent=id
+                UNION SELECT parent FROM live_waits JOIN component ON child=id
+            ) SELECT parent,child FROM live_waits JOIN component ON parent=id""", (job,))
+            graph = {}
+            for u, v in rows:
+                graph.setdefault(u, set()).add(v)
+            order = list(TopologicalSorter(graph).static_order())
+            depth, closure = {}, {}
+            for u in order:
+                deps = graph.get(u, set())
+                depth[u] = max((depth[v] + 1 for v in deps), default=0)
+                closure[u] = {u}.union(*(closure[v] for v in deps))
+            fanout_used = len(graph.get(job, ()))
+            jobs_used = len(closure.get(job, {job}))
+            depth_used = depth.get(job, 0)
+            steps_used = int(view["steps"])
+            return {
+                "depth": depth_used,
+                "max_depth": self.depth,
+                "fanout_used": fanout_used,
+                "max_fanout": self.fanout,
+                "fanout_free": max(0, self.fanout - reserve_fanout - fanout_used),
+                "jobs_used": jobs_used,
+                "max_jobs": self.max_jobs,
+                "jobs_free": max(0, self.max_jobs - reserve_jobs - jobs_used),
+                "steps_used": steps_used,
+                "max_steps": self.steps,
+                "steps_free": max(0, self.steps - steps_used),
+            }
 
     def depend(self, parent, child):
         with self.db.tx() as c:
@@ -203,6 +243,17 @@ class Scheduler:
             ) SELECT id FROM jobs WHERE id IN scope AND status='READY' ORDER BY rowid LIMIT 1""",
                             (root,)).fetchone()
             return row[0] if row else None
+
+    def ready_batch(self, root, limit=4):
+        with self.db.tx() as c:
+            self._refresh(c)
+            if self._view(c, root)["status"] not in ("READY", "WAITING"):
+                return []
+            rows = c.execute("""WITH RECURSIVE scope(id) AS (
+                SELECT ? UNION SELECT child FROM waits JOIN scope ON parent=id
+            ) SELECT id FROM jobs WHERE id IN scope AND status='READY' ORDER BY rowid LIMIT ?""",
+                             (root, max(1, int(limit)))).fetchall()
+            return [row[0] for row in rows]
 
     def claim(self, job, maximum, *, finish=False, expected_children=None):
         """With a supplied read set, return None on drift so dispatch can replan."""

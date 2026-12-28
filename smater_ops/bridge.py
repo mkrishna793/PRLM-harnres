@@ -83,7 +83,11 @@ def serve_local(broker,port=0):
             except Exception:
                 self.send_error(503)
 
-    with ThreadingHTTPServer(("127.0.0.1",port),Handler) as server:
+    class _Server(ThreadingHTTPServer):
+        daemon_threads=True
+        allow_reuse_address=True
+
+    with _Server(("127.0.0.1",port),Handler) as server:
         t=threading.Thread(target=server.serve_forever,daemon=True)
         t.start()
         try:

@@ -246,6 +246,21 @@ async def verify_outputs(client, artifacts, sources, *, writable=(), allowed_pat
     for name,item in expected.items():
         if observed.get(name)!=item:
             raise ProtocolError("Output changed: "+name)
-    for name in observed.keys()-sources.keys()-expected.keys():
-        if {'output','outputs'}.intersection(_path(name,allowed_paths).parts[1:-1]):
+    # A packaged submission may be assembled in place. Only admit regular
+    # neighbours that the checked archive contains at the same relative path.
+    from .artifact_checks import check_files
+    archives = [f for f in artifacts if f['path'].lower().endswith('.zip')]
+    groups = {}
+    for name in sorted(observed.keys()-sources.keys()-expected.keys()):
+        p = _path(name,allowed_paths)
+        if not {'output','outputs'}.intersection(p.parts[1:-1]):
+            continue
+        matches = [f for f in archives if PurePosixPath(f['path']).parent in p.parents]
+        if len(matches)!=1:
             raise ProtocolError("Unexpected output: "+name)
+        archive=matches[0]['path']
+        relative=str(p.relative_to(PurePosixPath(archive).parent))
+        groups.setdefault(archive,{})[relative]=list(observed[name])
+    for f in archives:
+        if f['path'] in groups:
+            await check_files(client,[f],companions=groups[f['path']])

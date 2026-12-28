@@ -44,11 +44,20 @@ def validate(folder):
     return records
 
 
+def strict_campaign(folder):
+    """Only the trusted runner's dispatch label selects this policy."""
+    dispatch=Path(folder)/"dispatch.json"
+    return dispatch.is_file() and json.loads(dispatch.read_text()).get("model_label")=="antigravity"
+
+
 class AuditGateway(LocalDecisionGateway):
     model="smater-interactive"
 
     def __init__(self,folder):
         self.folder=folder
+        self.strict_recursive=strict_campaign(folder)
+        self.deep_review=self.strict_recursive
+        self.quality_review=self.strict_recursive
         self.previous="0"*64
         self.num=0
         (folder/"audit.jsonl").touch(mode=0o600,exist_ok=False)

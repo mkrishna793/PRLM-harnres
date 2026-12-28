@@ -4,11 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smater-rplm"
-version = "0.1.0"
+version = "2.1.0"
 description = "Offline engineering memory and recursive execution with a dedicated IPython worker"
 requires-python = ">=3.11"
 dependencies = [
     "defusedxml>=0.7",
+    "docxtpl>=0.20,<1",
+    "jinja2>=3.1.6,<4",
+    "reportlab>=4,<6",
+    "docal==3.0.5",
+    "setuptools>=78.1.1,<81",
+    "pydantic>=2.10,<3",
+    "pandas>=2.2,<4",
+    "pandera[pandas]>=0.24,<1",
+    "rapidfuzz>=3,<5",
+    "pypdf>=5,<8",
     "ezdxf>=1.3",
     "ifcopenshell>=0.8",
     "ipython>=8,<10",

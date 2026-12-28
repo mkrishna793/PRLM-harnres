@@ -14,10 +14,14 @@ from openpyxl.utils.cell import range_boundaries
 from PIL import Image
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"}
-_OFFICE = {".xlsx", ".xlsm", ".docx"}
+_OFFICE = {".xlsx", ".xlsm", ".docx", ".pptx"}
 SUPPORTED = IMAGE_EXTENSIONS | _OFFICE | {
     ".xml", ".svg", ".ply",
-    ".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".jsonl", ".pdf"
+    ".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".jsonl", ".pdf",
+    ".py", ".c", ".cpp", ".h", ".hpp", ".m", ".sh",
+    ".yaml", ".yml", ".toml", ".ini", ".cfg",
+    ".inp", ".sp", ".cir", ".net",
+    ".html", ".htm", ".tex", ".bib", ".ipynb",
 }
 MAX_BYTES = 64 << 20
 MAX_PIXELS = 8_000_000
@@ -76,6 +80,21 @@ def _plain(path, ext):
             for i, value in enumerate(obj if isinstance(obj, list) else [obj]):
                 yield dict(anchor=f"index {i}", text=json.dumps(value, ensure_ascii=False))
             return
+        if ext == ".ipynb":
+            obj = json.load(source, object_pairs_hook=_unique, parse_float=_number,
+                            parse_constant=_number)
+            if not isinstance(obj, dict) or not isinstance(obj.get("cells"), list):
+                raise _Rejected("invalid notebook structure")
+            for i, cell in enumerate(obj["cells"], 1):
+                if not isinstance(cell, dict):
+                    raise _Rejected("invalid notebook cell")
+                ctype = str(cell.get("cell_type", "unknown"))
+                src = cell.get("source", "")
+                text = "".join(src) if isinstance(src, list) else str(src)
+                if text.strip():
+                    yield dict(anchor=f"cell {i} ({ctype})", cell_type=ctype,
+                               text=text.rstrip("\r\n"))
+            return
         for i, line in enumerate(source, 1):
             if line.strip():
                 if ext == ".jsonl":
@@ -90,11 +109,31 @@ def _office(path, ext):
         if len(names) > 4096 or len(names) != len(set(names)) or sum(x.file_size for x in z.infolist()) > MAX_BYTES:
             raise _Rejected("Office expansion limit exceeded")
         embedded = sum(name.startswith(("word/media/", "xl/media/", "xl/charts/",
-                                        "word/charts/", "xl/embeddings/", "word/embeddings/"))
+                                        "word/charts/", "xl/embeddings/", "word/embeddings/",
+                                        "ppt/media/", "ppt/charts/", "ppt/embeddings/"))
                        and not name.endswith("/") for name in names)
         if embedded:
             yield dict(anchor="embedded", embedded=embedded, partial="Office embedded content",
                        text=f"{embedded} unparsed embedded media, chart or object parts")
+        if ext == ".pptx":
+            if "ppt/presentation.xml" not in names:
+                raise _Rejected("missing PPTX presentation")
+            slides = sorted(
+                name for name in names
+                if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+            )
+            for name in slides:
+                slide_name = Path(name).stem
+                with z.open(name) as xml:
+                    para = 0
+                    for _, node in iterparse(xml, forbid_dtd=True):
+                        if node.tag.endswith("}p"):
+                            para += 1
+                            text = "".join(e.text or "" for e in node.iter() if e.tag.endswith("}t"))
+                            if text.strip():
+                                yield dict(anchor=f"{slide_name}/p{para}", text=text)
+                            node.clear()
+            return
         if ext == ".docx":
             if "word/document.xml" not in names:
                 raise _Rejected("missing DOCX body")

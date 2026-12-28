@@ -1,5 +1,6 @@
 """Project-private engineering notebook. Evidence candidates are never trusted facts."""
 import hashlib
+import json
 import re
 from graphlib import CycleError, TopologicalSorter
 
@@ -28,7 +29,7 @@ _SCALAR = re.compile(
     r"(?:[kMGmµ]?(?:Pa|W|N|V|A|J|Hz|Wh|ohm|Ω)|[kcmµ]?m|kg|kip|lbf|ft|inch|in|psi|ksi|L|liter|"
     r"gallon|gpm|hectare|ha|h|K|°[CF]|%|s|[kM]?VA|MPa)(?:\^[234])?"
     r"(?:[*/](?:m|s|K|kg|h|hour|min|ft|in|N)(?:\^[234])?){0,3}(?![\w/*^²³])")
-_KINDS = {"group","source","calc","check","file","app","trade"}
+_KINDS = {"group","source","calc","check","file","app","trade","analysis"}
 
 
 class Book:
@@ -142,6 +143,38 @@ class Book:
             c.execute("INSERT OR REPLACE INTO book_attempt VALUES(?,?,?)",(_name(name),node,status))
             self.db.event(c,"work.attempt",dict(name=name,node=node,status=status))
 
+    def cited_bindings(self, refs):
+        """Resolve cited source nodes only from successful, recorded bind receipts."""
+        if not refs:
+            return []
+        with self.db.tx() as c:
+            self.graph._refresh(c)
+            return [tuple(row) for row in c.execute("""
+                SELECT DISTINCT n.name,n.ref FROM jobs j
+                JOIN json_each(j.result,'$.nodes') node
+                JOIN eng_nodes n ON n.id=node.value
+                WHERE j.status='DONE' AND json_extract(j.task,'$.inputs.op')='bind'
+                  AND json_extract(j.result,'$.tool')='bind'
+                  AND json_extract(j.result,'$.status')='RECORDED'
+                  AND n.kind='source' AND n.state='ACTIVE'
+                  AND n.ref IN (SELECT value FROM json_each(j.result,'$.refs'))
+                  AND n.ref IN (SELECT value FROM json_each(?))
+                ORDER BY n.name,n.ref LIMIT 49""",(canonical(refs),))]
+
+    def link_cited_sources(self, refs):
+        """Append real source obligations when the plan has no source-bearing work."""
+        pairs=self.cited_bindings(refs)
+        if not pairs or len(pairs)>48:
+            return False
+        items=[dict(name="bound_"+hashlib.sha256(name.encode()).hexdigest()[:20],
+                    kind="source",target=name,title="Bound source "+name)
+               for name in sorted({name for name,_ in pairs})]
+        try:
+            self.add(items)
+        except ValueError:
+            return False
+        return True
+
     def citations(self):
         """Walk only active proof edges for the registered deliverables."""
         with self.db.tx() as c:
@@ -152,6 +185,21 @@ class Book:
                 UNION SELECT source FROM eng_edges JOIN proof ON dependent=proof.id)
                 SELECT DISTINCT ref FROM eng_nodes JOIN proof USING(id)
                 WHERE state='ACTIVE' AND ref IS NOT NULL""")}
+
+    @staticmethod
+    def parent_files(db,job):
+        """Read only the owning root's latest successful, non-stale manifest."""
+        from .build_pipeline import checked_files
+        rows=db.execute("""WITH RECURSIVE ancestors(id) AS (
+              SELECT parent FROM waits WHERE child=?
+              UNION SELECT parent FROM waits JOIN ancestors ON child=ancestors.id)
+            SELECT j.result FROM ancestors a JOIN waits w ON w.parent=a.id
+            JOIN jobs j ON j.id=w.child
+            WHERE NOT EXISTS(SELECT 1 FROM waits WHERE child=a.id)
+              AND j.status='DONE' AND json_extract(j.result,'$.tool')='python'
+              AND (json_extract(j.result,'$.manifest_recheck') OR json_array_length(j.result,'$.artifacts')>0)
+            ORDER BY w.rowid""",(job,))
+        return checked_files([{"result":json.loads(r[0])} for r in rows])
 
     def state(self, files=(), probes=(), offset=0, limit=5, *, branch=None):
         """A failed or stale prerequisite recursively reopens every dependent."""
@@ -166,6 +214,10 @@ class Book:
                 WHEN 'app' THEN target NOT IN (SELECT value FROM json_each(?))
                 WHEN 'source' THEN NOT EXISTS(SELECT 1 FROM eng_nodes
                   WHERE name=w.target AND state='ACTIVE' AND kind='source')
+                WHEN 'analysis' THEN NOT EXISTS(SELECT 1 FROM book_attempt a
+                  LEFT JOIN eng_nodes n ON n.id=a.node
+                  WHERE a.name=w.target AND a.status='PASS'
+                    AND (a.node IS NULL OR n.state='ACTIVE'))
                 ELSE NOT EXISTS(SELECT 1 FROM eng_nodes n JOIN book_attempt a ON n.id=a.node
                   WHERE a.name=w.target AND n.name=w.target AND n.state='ACTIVE'
                   AND n.kind='result' AND
@@ -183,16 +235,31 @@ class Book:
                 SELECT 1 FROM book_need JOIN missing ON child=missing.name WHERE parent=w.name
               ) AS ready FROM book_work w LEFT JOIN missing m USING(name) ORDER BY w.rowid""",
               (canonical(sorted(files)),canonical(sorted(probes)))).fetchall()
+            if getattr(self, "on_progress", None):
+                self.on_progress(c, rows)
             pending=[r for r in rows if r["unresolved"]]
             targets={r[0] for r in c.execute("SELECT child FROM book_need WHERE parent=?",(branch,))}
             child_names={r[0] for r in c.execute("SELECT DISTINCT child FROM book_need")}
+            # Groups may recursively dispatch their own prerequisites. Only
+            # the root can satisfy a missing output or an application action.
+            barriers={r["name"] for r in pending if r["kind"] in ("app","file")}
+            parents={}
+            for parent,child in c.execute("SELECT parent,child FROM book_need"):
+                parents.setdefault(child,set()).add(parent)
+            stack=list(barriers)
+            while stack:
+                for parent in parents.get(stack.pop(),()):
+                    if parent not in barriers:
+                        barriers.add(parent)
+                        stack.append(parent)
             next_branch=next((r["name"] for r in pending
                  if (r["name"] in targets if branch else r["name"] not in child_names)
-                 and r["kind"] not in ("app","file")),None)
+                 and r["name"] not in barriers and (r["ready"] or r["kind"]=="group")),None)
             queue=[dict(name=r["name"],kind=r["kind"],title=r["title"],target=r["target"])
                    for r in pending if r["ready"]]
             return dict(total=len(rows),closed=len(rows)-len(pending),open=len(pending),branch=next_branch,
                         unresolved=any(r["name"]==branch for r in pending),
+                        blocked_by=sorted(targets & {r["name"] for r in pending}),
                         kinds=sorted({r["kind"] for r in rows}),next_work=queue[offset:offset+limit],
                         next=offset+limit if offset+limit<len(queue) else None)
 

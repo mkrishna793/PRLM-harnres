@@ -60,7 +60,42 @@ def extract(path):
     from pathlib import Path
     from .documents import extract
     source = Path(path)
-    if source.suffix.lower() not in {".ifc", ".dxf", ".stl", ".obj"}:
+    ext = source.suffix.lower()
+    if ext in {".step", ".stp"}:
+        import re
+        raw = source.read_bytes()
+        text = raw.decode("latin-1")
+        if not text.lstrip().startswith("ISO-10303-21;") or "END-ISO-10303-21;" not in text:
+            raise ValueError("invalid STEP Part 21 envelope")
+        header_match = re.search(r"HEADER;(.*?)ENDSEC;", text, re.S)
+        header_text = header_match.group(1) if header_match else ""
+        file_name = re.findall(r"FILE_NAME\s*\((.*?)\)\s*;", header_text, re.S)
+        file_desc = re.findall(r"FILE_DESCRIPTION\s*\((.*?)\)\s*;", header_text, re.S)
+        entity_count = len(re.findall(r"(?m)^\s*#\d+\s*=", text))
+        summary = [f"STEP Part 21: {entity_count} entities"]
+        if file_desc:
+            summary.append("FILE_DESCRIPTION(" + " ".join(file_desc[0].split())[:240] + ")")
+        if file_name:
+            summary.append("FILE_NAME(" + " ".join(file_name[0].split())[:240] + ")")
+        rec = {
+            "anchor": "step-header",
+            "entities": entity_count,
+            "text": "\n".join(summary),
+        }
+        try:
+            from .spatial import _step
+            meta, rows = _step(source, "xy")
+            if rows:
+                xs = [v for r in rows if r.get("bbox") for v in (r["bbox"][0], r["bbox"][2])]
+                ys = [v for r in rows if r.get("bbox") for v in (r["bbox"][1], r["bbox"][3])]
+                if xs and ys:
+                    rec["bbox_xy"] = [min(xs), min(ys), max(xs), max(ys)]
+                    rec["units"] = meta.get("units")
+                    rec["text"] += f"\nXY bbox ({meta.get('units') or 'unspecified'}): {rec['bbox_xy']}"
+        except Exception:
+            pass
+        return [rec]
+    if ext not in {".ifc", ".dxf", ".stl", ".obj"}:
         return extract(source)
     from .db import canonical
     report = cad(source)

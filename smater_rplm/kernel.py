@@ -25,6 +25,14 @@ class Kernel:
         self._lock = threading.Lock()
         self._closed = False
         self._process = self._channel = self._profile = None
+        self._stats = {"cells": 0, "ok": 0, "errors": 0, "timeouts": 0, "crashes": 0, "restarts": 0}
+
+    def health(self):
+        """Return lightweight liveness and execution telemetry for this kernel."""
+        with self._lock:
+            alive = self._process is not None and self._process.poll() is None
+            pid = self._process.pid if alive else None
+            return {"alive": alive, "closed": self._closed, "pid": pid, **self._stats}
 
     def __enter__(self):
         return self
@@ -98,8 +106,12 @@ class Kernel:
         with self._lock:
             self._stop()
             self._closed = False
+            self._stats["restarts"] += 1
 
     def _exchange(self, request, deadline):
+        if self._process is not None and self._process.poll() is not None:
+            self._stop()
+            self._stats["restarts"] += 1
         if self._process is None:
             self._start()
 
@@ -132,14 +144,25 @@ class Kernel:
                 raise RuntimeError("kernel is closed")
             deadline = time.monotonic() + timeout
             request = json.dumps({"code": code, "max_chars": max_chars}).encode() + b"\n"
+            self._stats["cells"] += 1
             try:
                 response = self._exchange(request, deadline)
-                if response["status"] == "crashed":
+                status = response.get("status")
+                if status == "ok":
+                    self._stats["ok"] += 1
+                elif status == "error":
+                    self._stats["errors"] += 1
+                elif status == "crashed":
+                    self._stats["crashes"] += 1
                     self._stop()
                 return response
             except (OSError, EOFError, json.JSONDecodeError) as exc:
                 self._stop()
                 timed_out = isinstance(exc, TimeoutError)
+                if timed_out:
+                    self._stats["timeouts"] += 1
+                else:
+                    self._stats["crashes"] += 1
                 error = "cell deadline exceeded" if timed_out else str(exc)
                 return {"status": "timeout" if timed_out else "crashed",
                         "stdout": "", "stderr": "", "result": "",

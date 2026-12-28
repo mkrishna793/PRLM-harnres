@@ -1,5 +1,6 @@
 """Task-provided MCP over PLE v1 HTTP. Never opens a network connection itself."""
 import asyncio
+import base64
 from collections import OrderedDict
 import hashlib
 import json
@@ -44,6 +45,7 @@ class TaskMCP:
         self.headers={}
         self.seq=0
         self.cache=OrderedDict()
+        self._uploads=set()
         self.lock=threading.Lock()
 
     async def _rpc(self,server,method,params,notify=False):
@@ -106,6 +108,9 @@ class TaskMCP:
             params={"cursor":cursor}
         raise ValueError("MCP pagination exceeded bounds")
 
+    def authorize_upload(self,artifact):
+        self._uploads.add((artifact["path"],artifact["size"],artifact["sha256"]))
+
     async def _execute(self,spec):
         server=spec["server"]
         if server not in self.catalog:
@@ -115,7 +120,17 @@ class TaskMCP:
         tool=spec["tool"]
         if tool not in self.catalog[server]:
             raise ValueError("MCP tool not listed")
-        result=await self._rpc(server,"tools/call",dict(name=tool,arguments=spec.get("arguments",{})))
+        arguments=spec.get("arguments",{})
+        if "_artifact" in spec:
+            f=spec["_artifact"]
+            if (tool not in ("nextcloud_mcp_upload_file","upload_file") or
+                    (f["path"],f["size"],f["sha256"]) not in self._uploads):
+                raise ValueError("Unverified upload")
+            data=await self.client.read_file(f["path"])
+            if len(data)!=f["size"] or hashlib.sha256(data).hexdigest()!=f["sha256"]:
+                raise ValueError("Output changed since verification. Recheck manifest.")
+            arguments=dict(request=dict(arguments["request"],content_base64=base64.b64encode(data).decode("ascii")))
+        result=await self._rpc(server,"tools/call",dict(name=tool,arguments=arguments))
         return dict(status="FAIL" if result.get("isError") else "PASS",server=server,tool=tool,result=result)
 
     def _page(self,key,offset):
@@ -159,7 +174,13 @@ class TaskMCP:
                     raise ValueError("MCP invalid server or arguments")
                 future=asyncio.run_coroutine_threadsafe(self._execute(spec),self.loop)
                 try:
-                    return self._limit(future.result(timeout=130))
+                    response=future.result(timeout=130)
+                    observe=getattr(self,"document_observer",None)
+                    if observe and response.get("status")=="PASS" and "result" in response:
+                        try:observe(response["server"],response["tool"],response["result"])
+                        except Exception as exc:
+                            response["index_error"]=type(exc).__name__
+                    return self._limit(response)
                 except TimeoutError:
                     future.cancel()
                     raise

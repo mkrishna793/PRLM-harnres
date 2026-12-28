@@ -1,47 +1,9 @@
 """Build an offline runtime tree without modifying a pinned historical controller."""
-import ast
 import hashlib
-import inspect
 import json
-import os
 from pathlib import Path
-import stat
 
-
-def artifact(path):
-    """Inspect a regular file by descriptor. Recheck the leaf after hashing."""
-    def identity(s):
-        return (s.st_dev, s.st_ino, s.st_mode, s.st_nlink, s.st_uid, s.st_gid,
-                s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-    p = Path(path)
-    if not p.is_absolute() or str(p) != path or '..' in p.parts:
-        raise ValueError("Invalid absolute output")
-    directory = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
-    parent = os.open('/', directory)
-    try:
-        for name in p.parts[1:-1]:
-            child = os.open(name, directory, dir_fd=parent)
-            os.close(parent)
-            parent = child
-        entry = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
-        if not stat.S_ISREG(entry.st_mode) or not 0 < entry.st_size <= 128*1024**2:
-            raise ValueError("Output must be a nonempty regular file: "+path)
-        fd = os.open(p.name, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
-        with os.fdopen(fd, 'rb') as stream:
-            key = identity(entry)
-            if identity(os.fstat(fd)) != key:
-                raise ValueError("Output changed before inspection: "+path)
-            digest = hashlib.sha256()
-            for block in iter(lambda: stream.read(256*1024), b''):
-                digest.update(block)
-                if stream.tell() > entry.st_size:
-                    raise ValueError("Output grew during inspection: "+path)
-            end = os.stat(p.name, dir_fd=parent, follow_symlinks=False)
-            if key != identity(os.fstat(fd)) or key != identity(end) or stream.tell() != entry.st_size:
-                raise ValueError("Output changed during inspection: "+path)
-            return dict(path=path, size=entry.st_size, sha256=digest.hexdigest())
-    finally:
-        os.close(parent)
+from smater_rplm._isolate_worker import artifact  # also exported for operator checks
 
 
 def stage(dest, *, devin=False):
@@ -56,11 +18,6 @@ def stage(dest, *, devin=False):
             files[str(src.relative_to(root))] = src.read_text(encoding="utf8")
     for name in ("serve.py", "pyproject.toml", "uv.lock"):
         files[name] = (root/name).read_text(encoding="utf8")
-    key = "smater_rplm/_isolate_worker.py"
-    fn, = [x for x in ast.parse(files[key]).body if isinstance(x, ast.FunctionDef) and x.name=="artifact"]
-    lines = files[key].splitlines(keepends=True)
-    lines[fn.lineno-1:fn.end_lineno] = [inspect.getsource(artifact)]
-    files[key] = "".join(lines)
     key = "smater_rplm/autonomous.py"
     marker = "        with AutonomousSession(source,folder/"
     if files[key].count(marker) != 1:

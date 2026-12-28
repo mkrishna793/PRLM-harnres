@@ -13,7 +13,7 @@ from smater_rplm.entry16 import tree_hash
 from .audit import write_json
 
 ROOT=Path(__file__).resolve().parents[1]
-BASE=ROOT/".smater"
+BASE=Path(os.environ["SMATER_PRIVATE_RUNTIME"]) if os.environ.get("SMATER_PRIVATE_RUNTIME") else ROOT/".smater"
 SDK=BASE/"ple-official"
 HARBOR=BASE/"harbor-env/bin/harbor"
 SDK_PIN="5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2"
@@ -154,13 +154,38 @@ def image_id(tag):
     return digest
 
 
+def _cached_image(home,row,tag):
+    """Use only a private, task-specific approval for an already probed image."""
+    original=image_id(tag)
+    folder=home/"approved-images"
+    path=folder/(row["id"]+".json")
+    if folder.is_symlink() or path.is_symlink():
+        raise ValueError("unexpected image selection link")
+    if not path.exists():
+        return dict(row,image=tag,docker_id=original,compatibility=False,original_image=tag)
+    if not path.is_file() or path.stat().st_size>65536:
+        raise ValueError("invalid image selection file")
+    choice=json.loads(path.read_text())
+    proof=choice.get("receipt") if isinstance(choice,dict) else None
+    candidate=proof.get("image") if isinstance(proof,dict) else None
+    if (not isinstance(candidate,str) or not re.fullmatch(r"smater-compat:[0-9a-f]{28}",candidate)
+            or choice.get("revision")!=REVISION or choice.get("original_id")!=original
+            or proof.get("healthy") is not True or proof.get("compatibility") is not True):
+        raise ValueError("invalid or stale image approval")
+    selected=dict(row,image=candidate,docker_id=image_id(candidate),
+                  compatibility=True,original_image=tag)
+    if selected["docker_id"]==original or proof!=dict(selected,healthy=True,sdk=SDK_PIN):
+        raise ValueError("approved image differs from startup record")
+    return selected
+
+
 def warm(tasks,row,log,*,cached_only=False):
     """Same content-addressed base image used by the official evaluator."""
     check_source(tasks,row)
     src=tasks/row["id"]
     tag="plebench-task-"+row["id"]+":"+tree_hash(src/"environment")[:20]
     if cached_only:
-        return dict(row,image=tag,docker_id=image_id(tag),compatibility=False,original_image=tag)
+        return _cached_image(HOME,row,tag)
     env=_environment(SDK)
     env["DOCKER_DEFAULT_PLATFORM"]="linux/amd64"
     code="from eval.run import task_image; from pathlib import Path; import sys; assert task_image(Path(sys.argv[1]))==sys.argv[2]"
@@ -207,11 +232,23 @@ def prepare_one(home,tasks,row,*,cached_only=False):
     with (home/"logs"/(row["id"]+".log")).open("a") as log:
         try:
             full=warm(tasks,row,log,cached_only=cached_only)
+            # warm() already validated source, exact Docker tag, platform and image ID.
+            # Reuse only a completed, matching probe. The real run still starts a
+            # fresh isolated world and performs Harbor's own startup checks.
+            proof=dict(**full,healthy=True,sdk=SDK_PIN)
+            if cached_only and dest.is_file() and not dest.is_symlink():
+                try:
+                    prior=json.loads(dest.read_text())
+                except (ValueError,OSError):
+                    prior=None
+                if prior==proof and prior["healthy"] is True:
+                    print("Validated cached startup receipt",file=log)
+                    return True
             with tempfile.TemporaryDirectory(dir=home) as td:
                 folder=Path(td)
                 world=stage_world(tasks,full,folder)
                 probe(SDK,HARBOR,world,folder,log)
-            write_json(dest,dict(**full,healthy=True,sdk=SDK_PIN))
+            write_json(dest,proof)
             return True
         except Exception as exc:
             print(type(exc).__name__,str(exc)[:600],file=log)
@@ -234,5 +271,12 @@ def ready(home,rows,*,selected=None):
         if (info.get("healthy") is not True or info.get("sdk")!=SDK_PIN or
             any(info.get(k)!=v for k,v in row.items()) or image_id(info["image"])!=info["docker_id"]):
             raise ValueError("failed or expired readiness for "+row["id"])
+        approvals=home/"approved-images"
+        if approvals.exists() or approvals.is_symlink():
+            selected_path=approvals/f.name
+            if info.get("compatibility") or selected_path.exists() or selected_path.is_symlink():
+                tag="plebench-task-"+row["id"]+":"+tree_hash(data_dir(home)/row["id"]/"environment")[:20]
+                if info!=dict(_cached_image(home,row,tag),healthy=True,sdk=SDK_PIN):
+                    raise ValueError("startup record differs from current image selection")
         output.append(info)
     return output

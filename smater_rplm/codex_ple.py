@@ -149,7 +149,7 @@ async def execute(item, folder, source):
         connected = True
         client = PLEClient(ws)
         try:
-            await run_ple(client, controller, gateway=gateway)
+            await run_ple(client, controller, gateway=gateway, capture_paths=item["deliverables"])
             finished = client.finished and not client.cancelled
         except Exception:
             (folder/"controller-error.log").write_text(traceback.format_exc())

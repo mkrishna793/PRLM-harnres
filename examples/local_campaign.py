@@ -2,18 +2,27 @@
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import secrets
 import threading
 import time
 
 from smater_ops import preparation as prep
+from smater_rplm import __version__ as HARNESS_VERSION
 from smater_ops.audit import write_json
 from .go_runner import Runner,busy
 from .smater_queue import TaskQueue
 
-PORT=8943
+PORT=8947 if os.environ.get("SMATER_PRIVATE_RUNTIME") else 8943
 LABEL="antigravity"
+
+
+def _env_wait(name,maximum=45):
+    try:
+        return max(0,min(maximum,int(os.environ.get(name,"0") or 0)))
+    except ValueError:
+        return 0
 
 
 class Campaign:
@@ -47,7 +56,21 @@ class Campaign:
                     state="queue_paused"
             return dict(state=state,campaign=LABEL,total=29,task_number=n if n<=29 else None,
                         outcomes=outcomes,allow_builds=saved.get("builds",False),grading=False,
-                        attached=self.queue is not None)
+                        attached=self.queue is not None,wait_cap_sec=60,
+                        min_next_wait_sec=_env_wait("SMATER_MIN_NEXT_WAIT"),
+                        min_decide_wait_sec=_env_wait("SMATER_MIN_DECIDE_WAIT"),
+                        harness_version=HARNESS_VERSION,sdk_version=HARNESS_VERSION,
+                        documents_version="2.2",
+                        engineering_features=dict(revision="2.1",bounds_page_items=30,preview_bytes=3584,
+                            conditional_reserve=4,source_receipts=True,graph=True,cross_file_joins=True,
+                            strict_recursive=True,bind_correction=True,deep_review=True,verified_uploads=True,
+                            source_challenge=True,citation_shape_check=True,
+                            call_ceiling=int(os.environ.get("SMATER_CALLS","180")),
+                            output_preflight=True,wire_audit=True,verification=["proof","resource_profile","reconcile"]),
+                        capabilities=["memo","pipeline","analysis","parallel_readonly","ocr_autodetect",
+                                      "media_preview_gate","sdk_v2","triage","packages","compute","path_read",
+                                      "bounds","cad_annotations","standards_audit","document","capture_paths","document_check_many","offline_reports",
+                                      "discovery_progress","branch_recall","reason","delegate","delivery_review"])
 
     def _checkpoint(self):
         q=self.queue
@@ -107,7 +130,8 @@ class Campaign:
         q=self.queue
         if not q:
             return {"state":"resume_required" if self.state.exists() else "not_started"}
-        deadline=time.monotonic()+min(20,max(0,wait_seconds))
+        deadline=time.monotonic()+min(60,max(0,wait_seconds))
+        delay=0.05
         while True:
             previous=(q.n,q.stage)
             msg=q.handle(q.secret,"next",{})
@@ -118,7 +142,8 @@ class Campaign:
                 self.prompt=self.last_id=None
                 continue
             if state=="waiting" and time.monotonic()<deadline:
-                time.sleep(min(1,max(0,deadline-time.monotonic())))
+                time.sleep(min(delay,max(0,deadline-time.monotonic())))
+                delay=min(0.5,delay*2)
                 continue
             if state=="decision":
                 self.last_id=msg["id"]
@@ -129,10 +154,16 @@ class Campaign:
             return msg
 
     def next(self,wait_seconds=3,full=False):
+        min_wait=_env_wait("SMATER_MIN_NEXT_WAIT")
+        if min_wait>0:
+            wait_seconds=max(wait_seconds,min_wait)
         with self.guard:
             return self._next(wait_seconds,full)
 
     def decide(self,request_id,decision,wait_seconds=3):
+        min_wait=_env_wait("SMATER_MIN_DECIDE_WAIT")
+        if min_wait>0:
+            wait_seconds=max(wait_seconds,min_wait)
         with self.guard:
             if not self.queue or not self.last_id or request_id!=self.last_id:
                 return {"state":"request_mismatch","instruction":"Use smater_next(full=true). Never replay blindly."}

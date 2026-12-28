@@ -69,9 +69,12 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.model.frames[2]['children'],[])
 
     def test_unobserved_sources_and_shared_tool_failure(self):
-        seq=[lambda f:plan('bind',items=[dict(name='load',ref=self.ref,quote='12 kN')])]
-        r=self.start(seq).solve('try')
+        invalid=lambda f:plan('bind',items=[dict(name='load',ref=self.ref,quote='12 kN')])
+        r=self.start([invalid]*3).solve('try')
         self.assertEqual(r['status'],'BLOCKED')
+        self.assertIn('repair limit',r['reason'])
+        self.assertEqual(self.model.frames[1]['children'][-1]['result']['tool'],'feedback')
+        self.assertEqual(self.s.graph.query('load')['nodes'],[])
 
     def test_missing_remote_cannot_execute(self):
         seq=[plan('python',spec={'code':'print(123)'}),dict(action='hold',reason='no tool')]

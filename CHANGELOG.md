@@ -1,0 +1,23 @@
+# Smater RPLM changelog
+
+## 2.1.0
+
+This release brings the engineering controller, Python SDK and document workflow into the same checkout. The package, isolated SDK and MCP status report 2.1.0. Engineering features report 2.1 and document features report 2.2. These subsystem identifiers are independent of the V2 decision protocol.
+
+### Engineering work
+
+- Discover files, templates and drawing annotations with the data-room inventory. Record numeric limits, governing rules and excluded alternatives before choosing an optimum.
+- Group independent reads, bind inputs to earlier results and inspect a calculation graph before running it. Reuse unaffected calculations when inputs change.
+- Keep source-backed decisions and risks across turns. Give child investigations a scoped question and use their returned evidence in the parent.
+- Build reports, schedules and registers with [document tools](DOCUMENTS-22.md). Validate schemas, cross-file relationships, source citations and final artifact paths.
+- Reopen outputs for review, challenge the controlling assumptions and return specific discrepancies for repair. [Review limits and reading progress](ENGINEERING-21.md#review-budget-and-measurement) describe what can be reused.
+
+### Integration and operations
+
+- The [MCP adapter](examples/phase19.md) retains five tools. Decision frames expose capability information and prioritize recent observations under a bounded reply size.
+- The [experimental OpenHands adapter](examples/OPENHANDS_V2.md) uses an independent inference environment and private receipts. Model availability and service access depend on the operator's account.
+- Added a [cross-domain pump example](examples/pump_duty.py) and checks for version agreement across the lockfile, SDK, isolated worker and stdio MCP. The CAD crash test now runs on the base installation too.
+
+### Upgrade
+
+Use a separate checkout and run `uv sync --locked --python 3.12`. Re-select any [optional engines](docs/harness.md#optional-engines) you need. Keep existing attempts on their pinned runtime and save audit records before switching. Run the [offline example and tests](README.md#test-the-checkout) before provisioning a new private campaign. No benchmark data or model access is bundled.

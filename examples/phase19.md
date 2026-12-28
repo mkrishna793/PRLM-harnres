@@ -1,33 +1,47 @@
-# Phase 19 — local Antigravity MCP
+# Smater MCP for Antigravity
 
-The model you select in Antigravity makes decisions. Smater executes approved jobs inside task environments. The private runner has no external inference client, SSH or grading endpoint in this workflow. Your model provider still receives the context and images needed to reason. Use only an authorized account and project. Provider usage limits and charges apply.
+The model in the client supplies decisions. The local stdio server exposes five Smater tools and runs no model inference itself. Project excerpts and selected images may reach your model provider. Use an account authorized for these data.
 
-## Start
+## Install the public server
 
-In the dedicated Smater-Solver workspace, select a model with tool and image support. Confirm **smater-rplm** is enabled under Plugins → Installed → MCP Servers. If the application was already open at installation, refresh the server or reopen the app. See [Antigravity MCP configuration](https://antigravity.google/docs/mcp/?tab=ide).
-
-Tell the model:
-
-> GO. Solve the 29 PLE tasks in order using only smater-rplm. Check status. If idle, use smater_start with confirmation GO and allow_builds true. If resuming, use smater_resume and fetch the outstanding request with smater_next full. Use only Smater child jobs and controlled tools. Continue until queue_done or a genuine blocker. Keep grading separate.
-
-There are five tools. Status is read-only. Start arms a fresh campaign and cannot reset a previous attempt. Resume acquires the same private campaign. Next returns the current decision or advances the queue. Decide accepts a single outstanding ID and structured answer, then returns the next frame. Never resend a decision without first checking the pending frame.
-
-The runner keeps separate worlds, private logs and memory under `.smater/antigravity`. On the Mac the local broker uses loopback port 8943. No task grants are exposed by MCP. When the IDE disconnects the running task's timer can continue. Resume in the same workspace and use full context. An idle campaign starts at 1 even if a separate Devin campaign attempted tasks previously. Task failures, blocked preparation and sealed submissions remain distinct. A sealed submission has no score until independent evaluation.
-
-The workspace rules request exclusive Smater use. Other enabled tools and the account's shell privileges remain available to the IDE. For enforced exclusivity isolate the agent from runner files and credentials, disable its other tools and restrict outbound access. A shared chat may retain prior messages. Model identity and provider token billing are not independently measured by Smater.
-
-## Installation on another private runner
-
-Prepare the authorized pinned SDK, Harbor, Docker and local snapshot as described in [the runner guide](devin.md). Then from a clean checkout with Python 3.12 and uv:
+From a trusted checkout, install the dependencies. The optional registration command writes a `smater-rplm` entry in the current user's MCP settings. It backs up an existing configuration before changing it and refuses to replace a conflicting registration.
 
 ```sh
 uv sync --locked --python 3.12
-export SMATER_CAMPAIGN=antigravity
-./smater setup --tasks 1 --jobs 1 --snapshot /absolute/read-only/mount/tasks
-./smater go --check
-.venv/bin/python -m examples.mcp_install --workspace "$HOME/Documents/Smater-Solver"
+.venv/bin/python -m examples.mcp_install
 ```
 
-For Colima start the VM and set `DOCKER_CONTEXT=colima` before setup. Add `--docker-context colima` to the installation command. The installer registers the absolute path of this checkout in the user's unified MCP configuration and backs up existing settings privately. Keep the authorized snapshot mounted read-only at the registered location and keep Docker running. A reboot can unmount the snapshot.
+For Colima add `--docker-context colima`. To configure another stdio client manually, use the absolute path to the checkout's `smater` executable with the single argument `mcp`. Use only one registration for a campaign. Reload the client and request `smater_status` only. A fresh public server should report `idle`, harness and SDK `2.1.0`, `documents_version` of `2.2` and `grading` false. An idle server does not verify that task data or Docker images are ready.
 
-The default is cached images only. With explicit build permission, a missing image can trigger a Docker build if the host and Docker both have at least 20 GiB free. This is a preflight threshold, not a size guarantee. No automatic data or image deletion is performed. Preparation failures appear in the private queue records. Use `SMATER_CAMPAIGN=antigravity ./smater report` to review attempts separately. Do not run grading during the solve.
+**Private workspace policy.** The [gated agent instructions](antigravity-rules.md) require an additional operator-managed workspace wrapper with identity, prebuilt-task and tool-access checks. The installer's `--workspace` option copies those instructions into an empty workspace. It cannot install that enforcement layer. The plain server does not issue `workspace_gate` or `same_model` attestations. If your workspace requires them, use the provisioned wrapper and stop if the checks fail. Other client tools and filesystem access must be restricted separately by the operator.
+
+## Prepare a private campaign
+
+Follow the [runner guide](devin.md) for authorized dataset access, Docker, Harbor and the pinned SDK. Keep the source snapshot mounted read-only. Set the campaign name for operator commands so that they use the same workspace as the server.
+
+```sh
+export SMATER_CAMPAIGN=antigravity
+./smater setup --tasks 1 --jobs 1 --snapshot /absolute/read-only/mount/tasks
+./smater status
+```
+
+This prepares the first environment. Prepare subsequent environments before starting them. The controller checks the full inventory of 29 tasks. Cached images are the default. Only enable builds when the operator has approved them and adequate space is available.
+
+## Decision loop
+
+| Tool | When to call |
+| --- | --- |
+| `smater_status` | Inspect state and capabilities before any action |
+| `smater_start` | Once for an authorized idle campaign, with `confirmation="GO"` and `allow_builds=false` |
+| `smater_resume` | Reattach to an existing campaign from `resume_required` |
+| `smater_next` | Obtain the current frame with `full=true` after attachment or lost context |
+| `smater_decide` | Submit one structured decision for the outstanding `request_id` and inspect the returned frame |
+
+The default state directory is `.smater/antigravity`. With `SMATER_PRIVATE_RUNTIME`, use the same absolute runtime root for preparation and the server. A reused IDE chat may retain prior model context even when each task has an isolated workspace.
+
+## Recovery
+
+- On `busy`, identify the existing owner. Close a duplicate client normally. Never remove a live lock file.
+- On `queue_paused`, inspect the saved attempt, recovery receipts and pending request. Reconcile interrupted writes before resuming. Never resend a decision known to have been accepted.
+- On `waiting`, wait for the current request. Disconnecting the client may leave the task clock running.
+- On `queue_done`, review `SMATER_CAMPAIGN=antigravity ./smater report`. Sealed submissions still need separate evaluation.

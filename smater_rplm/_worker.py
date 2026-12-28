@@ -27,6 +27,8 @@ def _shell():
     from traitlets.config import Config
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from smater_rplm.sdk import install
+    install()
     from smater_rplm import workbench as eng
     import numpy as np
     import pint
