@@ -51,12 +51,14 @@ def challenge_review(proposal,frame):
     review=proposal.children[0]
     if review.op!="reason" or review.inputs.get("role")!="delivery_review":
         return proposal
+    revision=review.inputs.get("work_revision",0)
     findings=[c["result"] for c in frame.children if c["op"]=="reason"
+              and c["result"].get("work_revision",0)==revision
               and c["result"].get("source_challenge") and c["result"].get("refs")
               and c["result"].get("answer") and c["result"].get("status")!="INCOMPLETE"]
     if not findings:
         claim=json.dumps(str(frame.answer.get("answer",""))[:700],ensure_ascii=False)
-        return Plan([Task("reason",dict(subtask=True,source_challenge=True,
+        return Plan([Task("reason",dict(subtask=True,source_challenge=True,work_revision=revision,
             question=CHALLENGE+"Proposal: "+claim+"\nGoal: "+frame.inputs["question"],
             **{k:frame.inputs[k] for k in ("goal_digest","goal_characters","next_offset") if k in frame.inputs}))])
     finding=findings[-1]

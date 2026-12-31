@@ -73,6 +73,12 @@ def interruption(attempt, manifest):
             elif db.execute("""SELECT 1 FROM jobs WHERE status='BLOCKED'
                               AND reason LIKE 'repair limit: %' LIMIT 1""").fetchone():
                 reason="repair attempts exhausted; check the blocked job and evidence requirements"
+            elif db.execute("""SELECT 1 FROM jobs j WHERE j.status='BLOCKED'
+                        AND (SELECT json_extract(r.result,'$.reason') FROM waits w
+                             JOIN jobs r ON r.id=w.child WHERE w.parent=j.id
+                             ORDER BY w.rowid DESC LIMIT 1)
+                            LIKE '%No matching automated trace receipt.%' LIMIT 1""").fetchone():
+                reason="register trace incomplete, draft requires fresh artifact checks"
         except sqlite3.Error:
             pass  # Older checkpoints do not always have a jobs table.
         finally:

@@ -89,7 +89,7 @@ class Runner:
         if self.label=="devin":
             print(json.dumps(event),flush=True)
 
-    def launch(self,verb,n,row):
+    def launch(self,verb,n,row,*,resume_review=None):
         if self.clean()!=self.commit:
             raise ValueError("controller changed")
         args=[str(prep.ROOT/"smater"),verb,"--tasks",str(n),"--jobs","1"]
@@ -112,6 +112,10 @@ class Runner:
                     return None
         elif verb=="run":
             args+=["--model-label",self.label]
+            if resume_review is not None:
+                if self.label!="antigravity":
+                    raise ValueError("continuation requires a bound local solver")
+                args+=["--retry","--resume-review",resume_review]
             if self.port!=8938:
                 args+=["--port",str(self.port)]
         else:

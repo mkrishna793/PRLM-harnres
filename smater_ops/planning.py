@@ -109,7 +109,7 @@ def auto_plan(jobs, *, flexible=False):
             continue
         start = group[0]
         positions={n:k for k,n in enumerate(group)}
-        movable=flexible and all(j.get("op") in _READS and j.get("method")!="graph" and "save_as" not in j
+        movable=flexible and all(j.get("op") in _READS and j.get("method") not in ("graph","rpl","studio","workers") and "save_as" not in j
                 and "fallback" not in j for j in jobs[start:group[-1]+1])
         if group[-1] - start + 1 != len(group) and not movable:
             raise ValueError("dependent jobs must form a contiguous group")

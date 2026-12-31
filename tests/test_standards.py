@@ -75,7 +75,7 @@ class Workflow(unittest.TestCase):
                 with contextlib.redirect_stdout(stdout):
                     verify.witness({'span':[3,'m']})
                 return dict(remote.review(spec,files),output=stdout.getvalue())
-        self.s=EngineeringSession(self.inputs,self.path/'store',gateway=self.model,remote=Local(),expected=[OUT])
+        self.s=EngineeringSession(self.inputs,self.path/'store',gateway=self.model,remote=Local(),require_files=False, expected=[OUT])
         self.addCleanup(self.s.__exit__,None,None,None)
         self.s.project.scan()
         self.ref=self.s.project.search("cable")[0]["ref"]

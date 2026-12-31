@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from smater_rplm.hosted import HostedModel
-from smater_rplm.autonomous import run_ple, output_paths
+from smater_rplm.autonomous import AutonomousSession, _run_transport, output_paths
 
 def response(action):
     return {'usage':{'prompt_tokens':160,'completion_tokens':55,'prompt_tokens_details':{'cached_tokens':50}},
@@ -89,7 +89,7 @@ class Pilot(unittest.IsolatedAsyncioTestCase):
             patch('smater_rplm.transfer.mirror',mirror), patch('smater_rplm.isolation.RemoteKernel',return_value=cell),\
             patch('smater_rplm.transfer.verify_outputs',verify),\
             patch('smater_rplm.artifact_checks.check_files',return_value=[dict(format='csv')]):
-            await run_ple(client,Path(tmp))
+            await _run_transport(client,Path(tmp),session_factory=AutonomousSession)
             self.assertEqual(client.answer,'12 kN')
             self.assertEqual(client.model_calls,7)
             self.assertEqual(client.tokens,[('m',160,55,50)]*7)

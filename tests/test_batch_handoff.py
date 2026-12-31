@@ -56,7 +56,7 @@ class Handoff(unittest.TestCase):
                     tests="assert len(b)>1\nwith ZipFile(OUT[0]) as z: assert z.read('value.csv')==b'1'")),
                 approve,finish])
             with EngineeringSession(project,base/"work",gateway=model,remote=remote,
-                                    expected=[str(dest)],require_physics=False) as session:
+                                    require_files=False, expected=[str(dest)],require_physics=False) as session:
                 result=session.solve("Check file setup, re-issue the sheet and deliver a ZIP.")
             self.assertEqual(result["status"],"DONE",str(result)[:180])
             self.assertEqual(result["result"]["delivery"]["review"],"PASS")

@@ -213,19 +213,14 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(s.interrupted()[0]["op"],"mcp")
 
     def test_hosted_contract(self):
-        target="/filesystem/results.csv"
-        class LocalFiles:
-            def __call__(self_,spec):
-                path=self.root.parent/"results.csv"
-                path.write_text("power_W\n288\n")
-                data=path.read_bytes()
-                return dict(status="PASS",tests="PASS",artifacts=[dict(path=target,size=len(data),
-                    sha256=hashlib.sha256(data).hexdigest())])
-            def review(self_,spec,files):
-                data=(self.root.parent/"results.csv").read_bytes()
-                watts=float(data.decode().splitlines()[1])
-                self.assertAlmostEqual(watts,24**2/2)
-                return dict(status="PASS",tests="PASS",readback=[hashlib.sha256(data).hexdigest()])
+        from tests.test_assurance41_delivery import LocalFiles, OUT
+        target=OUT
+        def record(frame):
+            ref=next(c["result"]["hits"][0]["ref"] for c in frame["children"] if c["result"].get("hits"))
+            return plan("memo",action="batch",items=[
+                dict(key="task_goal",kind="decision",value="Compute DC power and check current."),
+                dict(key="power",kind="requirement",value="Deliver source power in W",refs=[ref]),
+                dict(key="risk",kind="risk",value="Use coil resistance and check maximum current.")])
         def final(frame):
             return dict(action="finish",answer="Report",outputs=[target],refs=[next(
                 c["result"]["refs"][0] for c in frame["children"] if c["result"].get("tool")=="calc")])
@@ -233,9 +228,22 @@ class ControlTests(unittest.TestCase):
             self.assertNotIn("notebook",str([x["id"] for x in frame["children"]]))
             return dict(action="finish",answer="Checked",verdict="PASS",
                         refs=[frame["children"][0]["result"]["hits"][0]["ref"]])
-        s=self.start([work(),self.calc,plan("python",spec=dict(code="save()",artifacts=[target])),
-            final,plan("search",query="Supply"),plan("python",spec=dict(code="read()")),review,final],
-            remote=LocalFiles(),expected=[target])
+        read=plan("search",query="Supply")
+        program=plan("compute",method="studio",action="program",
+                     steps=[dict(requirement="power",kernel="dc.power",cases=[dict(v=24,r=2)])])
+        build=plan("python",spec=dict(code="from smater import rlb\nw=rlb.value('power',unit='W')\n"
+                "OUT[0].write_text('power_W\\n'+str(w))",tests="assert w==288",artifacts=[target]))
+        audit=plan("python",spec=dict(code="""from smater import verify
+w=float(OUT[0].read_text().splitlines()[1])
+verify.proof(OUT,{'power':[w,'==',24**2/2,'W'],'current':[w/24,'<=',15,'A']},{'g1':'result.csv#power_W'},
+             claims={'power':'result.csv#power_W'},probe={'power':[{'v':10,'r':5},20]})""",
+             tests="assert w==288 and 24/2<=15"))
+        s=self.start([read,record,work(),plan("memo",action="review_plan"),read,
+            lambda f:dict(action="finish",verdict="PASS",plan_keys=["power"],
+                          refs=[next(c["result"]["hits"][0]["ref"] for c in f["children"] if c["result"].get("hits"))],
+                          answer="Verify resistive power using the supply and coil rating."),
+            self.calc,program,build,final,read,audit,review,final],
+            remote=LocalFiles(self.root.parent/"result.csv"),expected=[target])
         result=s.solve("Calculate power and write result")
         self.assertEqual(result["status"],"DONE",result)
         self.assertEqual(result["result"]["delivery"]["review"],"PASS")

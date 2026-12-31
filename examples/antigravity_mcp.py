@@ -12,17 +12,21 @@ from mcp.types import TextContent,ImageContent,ToolAnnotations
 
 from .local_campaign import Campaign
 
-RULES="""You are the reasoning model for Smater RPLM V2.1.
+RULES="""You are the reasoning model for Smater RPLM V5.0.
+Use manual(section="rpl") for calculation graphs, tested child operations and case comparisons.
 Prioritize verification over speed. Use a cited primary-source investigation and independently challenge assumptions before delivery review.
 For finish use top-level refs:["observed ID"]. Correct rejected calls using the same request ID. Never replay accepted decisions.
 Follow smater.enforced for each turn. Record two root memos (decision and risk) and use a cited Smater child.
 Check task_services via Smater mcp jobs when listed. Reconcile external actions with stored results.
-Reviewers must use verify.proof(OUT, checks, coverage) and verify.witness for numeric bounds.
+RLB 3.0. Graph replay is automatic. Compare credible alternatives and reconstruct limiting cases independently. After plan approval and bounds, use compute(method=studio,action=program,steps) for every requirement.
+Reviewers must use verify.proof(OUT,checks,coverage,claims=claims,probe=probes) and verify.witness for numeric bounds.
 Start with the notebook v2 card, discovery offsets and outstanding work. Read only missing pages.
 Use read(ref,offset) for cited regions and read(path,offset) for indexed UTF-8 text.
 Use compute(method="recommend",query) and compute(method="graph",name,stages,inputs). Bind required register rows via bounds delivery. Re-review with sources_unchanged still needs fresh readback, all witnesses and coverage. In task python use from smater import io, eng, verify.
 Use memo(key,kind,value,refs) to preserve decisions, units, assumptions and risks before changing branches.
 Use notebook(section="cad") for drawing text and measurements. Before optimization, see guide(name="bounds"), source hard limits and reject infeasible candidates before cost.
+A repeated static lookup can return its existing job in latest_batch. Read that result, then advance. For numeric bounds use kind and the matching field, e.g. {"kind":"max","max":12}, with name, unit, observed ref and exact quote. After checkpoint recovery, inspect the notebook and latest batch. Scratch files may be absent. Do not replay earlier decisions.
+Only use trade for a supported kernel. Use analysis and tested Python for custom objectives. After two tool mismatches stop and use guide(name="work"). A separate root work(action="rescope",name,kind,reason) changes the method without deleting the obligation. Reapprove the changed plan and retest affected work. Reserve permits mandatory fail-fast verification pipelines.
 Use scoped reason jobs for independent cross-checks. In delivery_review challenge assumptions from primary sources, reopen final outputs and REVISE any unsupported result. For a required checklist, inspect bounds and include finish.audit.
 When smater_status reports model_change_ready=true and identity_present=true, require
 explicit user RESUME, call smater_resume once, then check smater_status for same_model=true before smater_next.
@@ -205,8 +209,8 @@ def _bounded_decision(content, limit):
 
     if not fits():
         raise ValueError("decision identifier exceeds transport budget")
-    for key in ("role", "is_child", "views_left", "required_reply", "enforced", "task_services", "workflow", "steps_used", "steps_left",
-                "calls_used", "calls_left", "fanout_used", "fanout_left", "jobs_used", "jobs_left",
+    for key in ("role", "is_child", "views_left", "required_reply", "enforced", "study", "discovery", "plan_keys", "task_services", "workflow", "steps_used", "steps_left",
+                "calls_used", "calls_left", "calls_held", "fanout_used", "fanout_left", "jobs_used", "jobs_left",
                 "child_soft_cap", "budget_warning", "sources_unchanged"):
         if key in smater:
             if not add(info, key, smater[key]) and key == "required_reply":
@@ -223,7 +227,7 @@ def _bounded_decision(content, limit):
     if smater.get("role")=="delivery_review":
         out["instructions"]=('Review: {"op":"python","spec":{"code":"...","tests":"assert ..."}}. '
             'Use OUT read-only. No artifacts or recheck. For required bounds emit verify.witness '
-            'from independent calculations. Retrieve a truncated result with recall(job,offset=0).')
+            'from independent calculations. Use verify.proof with claims and fresh probes per key. For missing signatures use compute(method=studio,action=probes,offset=0).')
     # Pin one recall handle for each current job before allocating optional space.
     latest = _latest_ids(jobs,smater)
     current = []
@@ -254,13 +258,17 @@ def _bounded_decision(content, limit):
             if isinstance(v2,dict) and v2.get("version")==2:
                 add(result, "v2", {"version":2,"retrieve":'manual(section="sdk")'})
             diagnostic=any(isinstance(x,dict) and x.get("tool")=="python" for _,x in current)
-            for key in ("bounds", "delivery", "discovery", "open", "next_work", "wm", "auto_memory", "hint", "v2"):
+            for key in ("assurance41","tool_mismatches","studio","rpl","work_revision","plan_review","bounds", "delivery", "discovery", "open", "next_work", "wm", "auto_memory", "hint", "v2"):
                 if key not in note:continue
                 # Under wire pressure allocate space to the new diagnostic before
                 # optional history, never remove IDs, errors, or required replies.
                 optional=key in ("next_work","wm","auto_memory","hint","v2")
                 defer=diagnostic and optional and len(_encode(note[key]).encode())>350 and len(_encode(out).encode())+len(_encode(note[key]).encode())>limit-3850
                 if defer or not add(result, key, note[key]):
+                    if key=="studio" and isinstance(note[key],dict):
+                        offers=note[key].get("offers")
+                        if isinstance(offers,list) and offers:
+                            add(result,"studio",dict(offers=offers[:1],total=len(offers)))
                     if key == "v2" and isinstance(note[key],dict):
                         compact={"version":note[key].get("version"),"retrieve":"manual() for SDK"}
                         if add(result,key,compact):
@@ -293,7 +301,7 @@ def _bounded_decision(content, limit):
             add(summary,"version",2)
 
     # Round-robin short diagnostics. Never spend one sibling's entire allowance on another.
-    for key in ("status", "error", "reason", "tool", "tests", "blob", "next", "total"):
+    for key in ("status", "error", "reason", "tool", "tests", "handle", "revision", "worker_digest", "blob", "next", "total"):
         for row, original in current:
             if (isinstance(original, dict) and key in original and key not in row["result"]
                     and len(_encode(original[key]).encode()) <= 100):
@@ -484,6 +492,7 @@ def server(campaign):
         For Python use {"op":"python","spec":{"code":"...","tests":"assert ..."}}. Reviewers omit recheck and artifacts.
         Plan with flat jobs, e.g. {"action":"plan","jobs":[{"op":"guide","name":"bounds"}]}.
         Delegate only through Smater reason or delegate. Inspect smater.correction and views_left.
+        For plan_review finish, send top-level verdict, refs, answer and every plan_keys entry for PASS.
         Never replay a stale request. Never send credentials."""
         return call(campaign.decide,request_id,decision,wait_seconds)
 

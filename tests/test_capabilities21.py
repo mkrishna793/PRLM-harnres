@@ -225,3 +225,4 @@ class Capabilities(unittest.TestCase):
         self.assertEqual(measures['turns_exclusively'],{'pages':1})
         self.assertEqual(measures['jobs']['pages'],11)
         self.assertIsNone(measures['cost_micros'])
+

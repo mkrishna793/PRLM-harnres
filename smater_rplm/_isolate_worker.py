@@ -34,16 +34,29 @@ if "report_archive" in spec:
 if "sdk_v2" in spec:
     import types,zlib,base64
     sdk=types.ModuleType("smater")
-    sdk.__version__="2.1.0"
-    for name,source in json.loads(zlib.decompress(base64.b64decode(spec.pop("sdk_v2")))).items():
+    sdk.__version__="5.0.0"
+    raw=base64.b64decode(spec.pop("sdk_v2"))
+    if raw.startswith(b'BZh'):
+        import bz2
+        raw=bz2.decompress(raw)
+    else:raw=zlib.decompress(raw)
+    for name,source in json.loads(raw).items():
         module=types.ModuleType(name)
         module._TASK=True
         import hashlib as _sha
         module._revision=_sha.sha256(source.encode()).hexdigest()
         exec(compile(source,"<"+name+">","exec"),module.__dict__)
         sys.modules[name]=module
-        setattr(sdk,dict(smater_eng="eng",smater_io="io",v2_checks="verify",smater_docs="docs",smater_reports="reports")[name],module)
+        setattr(sdk,dict(assurance32="assurance",smater_eng="eng",smater_io="io",v2_checks="verify",smater_docs="docs",smater_reports="reports").get(name,name),module)
     sdk.opt=sdk.eng
+    if hasattr(sdk,"studio"):
+        sdk.closure=sdk.closure40
+        sdk.explore=sdk.explore40
+    sdk.trace=sdk.trace35
+    sdk.evidence=sdk.evidence34
+    sdk.project=sdk.project33
+    sdk.requirements=sdk.rules33
+    sdk.workflow=sdk.delivery=sdk.physics=sdk.optimize=sdk.workflow33
     sys.modules["smater"]=sdk
 def cap(kind, amount):
     hard = resource.getrlimit(kind)[1]

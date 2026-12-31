@@ -68,12 +68,14 @@ def _cell(job, child):
     """Canonicalize one cell without mixing sources or inheriting authority."""
     if any(k.startswith("_") or k=="observed" for k in job):
         raise ValueError(_CELL_HELP)
+    if "language" in job and type(job["language"]) is not bool:
+        raise ValueError("Use a boolean language flag at the python job level")
     if "spec" in job:
         spec=job["spec"]
         if not isinstance(spec,dict) or _CELL_FIELDS.intersection(job):
             raise ValueError(_CELL_HELP)
     else:
-        if "code" not in job or set(job)-_CELL_FIELDS-{"op","save_as","work"}:
+        if "code" not in job or set(job)-_CELL_FIELDS-{"op","save_as","work","language"}:
             raise ValueError(_CELL_HELP)
         spec={k:v for k,v in job.items() if k in _CELL_FIELDS}
         job={k:v for k,v in job.items() if k not in _CELL_FIELDS}
@@ -149,6 +151,7 @@ def _child_batch(db,job,children):
 class VisionTurn:
     def __init__(self,folder,packet):
         self.strict_recursive=strict_campaign(folder)
+        self.assurance41=self.strict_recursive or any(v in packet.get("instructions","") for v in ("V5.0 required","V4.4 required","V4.3 required"))
         self.ident=packet["id"]
         context=packet.get("context")
         frame=context.get("frame",{}) if isinstance(context,dict) else {}
@@ -165,13 +168,21 @@ class VisionTurn:
         self.is_child=bool(inputs.get("subtask") or inputs.get("branch") or inputs.get("role"))
         self.job=job_key(folder,inputs)
         self.budget={}
+        self.discovery={}
         self.latest=[]
+        self.tripped=set()
+        self.review_refs=None
         db_path=Path(folder)/"controller/workspace/project.sqlite3"
         if db_path.is_file():
             try:
                 with db_read(db_path) as db:
+                    if inputs.get("plan_review_revision"):
+                        from .plan_review import child_refs
+                        self.review_refs=child_refs(db,self.job)
                     if self.is_child and self.children and not any(c.get("op")=="index" for c in self.children):
                         self.latest=_child_batch(db,self.job,self.children)
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_strikes'").fetchone():
+                        self.tripped={n for n, in db.execute("SELECT target FROM work_strikes WHERE strikes>=2")}
                     jrow=db.execute("SELECT steps FROM jobs WHERE id=?",(self.job,)).fetchone()
                     brow=db.execute("SELECT cap,spent,held FROM budget_units WHERE unit='calls'").fetchone()
                     try:
@@ -187,6 +198,7 @@ class VisionTurn:
                 if brow is not None:
                     cap,spent,held=int(brow[0]),int(brow[1]),int(brow[2])
                     self.budget["calls_used"]=spent
+                    self.budget["calls_held"]=held
                     self.budget["calls_left"]=max(0,cap-spent-held)
                 if frow is not None:
                     max_fanout=_env_int("SMATER_MAX_FANOUT",512,160,2048)
@@ -200,6 +212,10 @@ class VisionTurn:
                     self.budget["jobs_left"]=max(0,max_jobs-jobs_used)
             except Exception:
                 pass
+        if self.assurance41 and not self.review and db_path.is_file():
+            from . import discovery
+            with db_read(db_path) as db:
+                self.discovery=discovery.available(db,self.job)
         self.root=Path(folder)/"turns"
         self.root.mkdir(mode=0o700,exist_ok=True)
         self.path=self.root/(sha256(self.job.encode()).hexdigest()+".json")
@@ -236,14 +252,26 @@ class VisionTurn:
                 info["enforced"]+=" Test the challenge independently. Use reconstructed values and specific coverage (3+ goals need 2+ distinct locations)."
             elif not self.is_child:
                 info["enforced"]+=" Prioritize evidence over speed. Reconcile all demands, units and exceptions. Finish with top-level refs."
-        for k in ("steps_used","steps_left","calls_used","calls_left","fanout_used","fanout_left","jobs_used","jobs_left"):
+        if getattr(self,"assurance41",False):
+            info.setdefault("enforced","")
+            if self.review:
+                info["enforced"]+=" V5.0 verify.proof requires claims and probe={key:[inputs,expected]} per requirement. See smater.study or compute(method=studio,action=probes,offset=0)."
+                info["study"]=self.child_inputs.get("study")
+            elif not self.is_child:
+                info["enforced"]+=" Approve plan and record bounds. Cover each requirement with compute(method=studio,action=program,steps) before building. See manual(section=studio). Preserve competing values and operands via evidence43.Graph."
+        for k in ("steps_used","steps_left","calls_used","calls_left","calls_held","fanout_used","fanout_left","jobs_used","jobs_left"):
             if k in self.budget:
                 info[k]=self.budget[k]
         steps_used=self.budget.get("steps_used")
         calls_left=self.budget.get("calls_left")
         fanout_left=self.budget.get("fanout_left")
         jobs_left=self.budget.get("jobs_left")
-        if self.is_child and not self.review:
+        if getattr(self,"child_inputs",{}).get("plan_review_revision"):
+            from .plan_review import FINISH_HINT
+            info.update(role="plan_review",enforced=FINISH_HINT,plan_keys=self.child_inputs["plan_keys"],
+                        workflow="Independently check each planned requirement against primary sources. "
+                                 "Inspect missing evidence here. Reconcile assumptions and dependencies.")
+        elif self.is_child and not self.review:
             soft_cap=6 if self.auto_evidence else 10
             if getattr(self,"strict_recursive",False) and calls_left is not None:
                 from .documents22 import child_cap
@@ -259,8 +287,8 @@ class VisionTurn:
         elif not self.review and ((fanout_left is not None and fanout_left<=32)
                 or (jobs_left is not None and jobs_left<=64)
                 or (calls_left is not None and calls_left<=12)):
-            info["budget_warning"]=("Approaching capacity reserve; stop exploring and proceed "
-                                    "to python artifact build, delivery_review, and finish.")
+            info["budget_warning"]=("Approaching capacity reserve. Resolve remaining work first. Use short fail-fast verification pipelines, "
+                                    "tested Python and independent review. No broad exploration.")
         if self.review:
             if self.renewal:
                 info["sources_unchanged"]=True
@@ -274,6 +302,10 @@ class VisionTurn:
             ids=self.latest or [self.children[-1].get("id")]
             if all(isinstance(k,str) for k in ids):
                 info["latest_batch"]=ids
+        if getattr(self,"discovery",None) and not self.views:
+            from .discovery import summary
+            card=summary(self.discovery)
+            if card:info["discovery"]=card
         return dict(payload,smater=info)
 
     def _log(self,event,**data):
@@ -290,6 +322,7 @@ class VisionTurn:
                 raise ValueError("Choose plan, finish or hold.")
             if len(canonical(answer).encode())>self.limit:
                 raise ValueError("Decision exceeds this turn's reply budget. Shorten it.")
+            self.reused=[]
             routed,tail=self._plan(answer)
             if len(canonical(routed).encode())>self.limit:
                 raise ValueError("Normalized decision exceeds the budget. Use top-level refs only.")
@@ -299,6 +332,11 @@ class VisionTurn:
             return None
         if self.views or tail or self.path.exists():
             write_json(self.path,dict(id=self.ident,before=self.views,after=tail))
+        if getattr(self,"discovery",None):
+            self._log("discovery",learned=list(self.discovery),matched=self.reused,
+                      expanded=sum(j.get("op")=="reuse" for j in answer.get("jobs",[]) if isinstance(j,dict))
+                      if answer.get("action")=="plan" else 0,
+                      studio={k:r.receipt["trace"] for k,r in self.discovery.items() if r.receipt})
         if self.views or tail or routed!=answer:
             self._log("route",original=sha256(canonical(answer).encode()).hexdigest(),
                       ops=[j["op"] for j in routed.get("jobs",[])],views_left=len(tail))
@@ -320,10 +358,17 @@ class VisionTurn:
                         raise ValueError(FORMAT)
                 if getattr(self,"child_inputs",{}).get("repair_of") and not answer["refs"]:
                     raise ValueError("A repair finding needs observed source refs. "+FORMAT)
+            inputs=getattr(self,"child_inputs",{})
+            if answer["action"]=="finish" and inputs.get("plan_review_revision"):
+                from .plan_review import validate_finish
+                validate_finish(answer,inputs.get("plan_keys"),getattr(self,"review_refs",None))
             return answer,[]
         jobs=answer.get("jobs")
         if not isinstance(jobs,list) or not 1<=len(jobs)<=16 or not all(isinstance(j,dict) for j in jobs):
             raise ValueError("Submit 1–16 well-formed jobs.")
+        if getattr(self,"discovery",None) or any(j.get("op")=="reuse" for j in jobs):
+            from .discovery import expand
+            jobs,self.reused=expand(jobs,getattr(self,"discovery",{}))
         jobs=[internal(j,contract=self.contract,child=self.is_child) for j in jobs]
         if getattr(self,"strict_recursive",False) and any(j.get("op")=="search" and "path" in j for j in jobs):
             raise ValueError("search accepts query and limit. For one path use read or document(action=find). No jobs ran.")
@@ -333,7 +378,19 @@ class VisionTurn:
             if j["op"]=="python":
                 prepare(j)
         from smater_rplm.graph import validate_bind_shape
+        from . import tool_mismatch, work_repair
         for job in auto_plan(jobs,flexible=True):
+            if job["op"]=="work":
+                if self.is_child or (job.get("action","add")!="add" and len(jobs)!=1):
+                    raise ValueError("Use a separate root plan to revise work. Only the root can register work.")
+                work_repair.validate(job)
+            checks=[job]
+            if job["op"]=="pipeline" and isinstance(job.get("steps"),list):
+                checks.extend(s for s in job["steps"] if isinstance(s,dict))
+            for step in checks:
+                for target in tool_mismatch.targets(step):
+                    if target in getattr(self,"tripped",set()):
+                        raise ValueError(tool_mismatch.hint(target))
             # Dependency pipelines must substitute refs before checking; a literal
             # bind can be corrected while the exact same request is still pending.
             if job["op"]=="bind":

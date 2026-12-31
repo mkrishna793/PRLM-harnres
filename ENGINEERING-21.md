@@ -1,6 +1,6 @@
 # Smater engineering features 2.1
 
-Smater 2.1.0 retains the V2 transport. New builds report `engineering_features.revision` of `2.1` through status. Use a newly staged runtime for a new attempt. Never replace code in a pinned worker or replay a previous submission.
+The V2 transport stays at 2.0.0 for compatibility. New builds report `engineering_features.revision` of `2.1` through status. Use a newly staged runtime for a new attempt. Never replace code in a pinned worker or replay a previous submission.
 
 ## Plan, calculate and trace
 

@@ -83,3 +83,4 @@ The build limit is 32 MiB across up to 32 files. ZIP readback checks up to 256 m
 ## Retrieve results and manage investigations
 
 Use an exact job ID, a unique prefix of at least 12 hex characters, or a unique `tool:save_as` for recall within the current frame. Ambiguity is rejected before execution. Generic investigation children receive a budget based on the remaining calls. An exhausted investigation returns incomplete with no evidence. Named work and formal delivery review keep their own limits.
+

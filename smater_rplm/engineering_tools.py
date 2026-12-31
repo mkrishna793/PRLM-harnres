@@ -50,7 +50,7 @@ def _expand(graph,spec):
 
 _GUIDE_SUMMARIES = {
     "read":"Text by exact indexed path (V2) or by source ref.",
-    'work': 'Register append-only obligation DAG items (including analysis, check, calc, trade, file, source, app, group).',
+    'work': 'Register work including tested analysis. See guide(name=work) for method changes.',
     'cite': 'Bind exact observed evidence via cite(name,id) or bind(items:[{name,ref,quote,offset?,unit?}]).',
     'calc': 'Quick SI dimensional calculation (dc|beam|pump|runoff|heat) with candidate IDs or "@bound_fact".',
     'trade': 'Pareto frontier over finite options (dc|beam|pump|runoff|heat) with limits and min/max objectives.',
@@ -72,11 +72,11 @@ _GUIDE_SUMMARIES = {
 
 _STATIC_GUIDES = {
     'work': (
-        'work(items:[{name,kind,title?,needs?,target?,kernel?,limits?}]) appends an immutable obligation DAG '
+        'work(items:[{name,kind,title?,needs?,target?,kernel?,limits?}]) registers obligations with revisable methods '
         '(max 48/call, no deletion after failure). Target defaults to name.\n'
         'Kinds & closing rules:\n'
         '- source: closed by bind(items:...) or cite(name,id) producing an ACTIVE eng_nodes source.\n'
-        '- calc / trade: optional kernel (dc|beam|pump|runoff|heat) and limits:[output names]; closed by calc (PASS) or trade (FEASIBLE).\n'
+        '- calc / trade: kernel (required for trade, dc|beam|pump|runoff|heat) and limits:[output names]; closed by calc (PASS) or trade (FEASIBLE).\n'
         '- check: closed ONLY by independent(..., save_as=<target>) PASS for the 5 built-in kernels '
         '(dc_network, pump_line, open_channel, simple_beam, mesh_convergence).\n'
         '- analysis: closed by tested python(..., save_as=<target>) with status=PASS and tests=PASS; '
@@ -182,7 +182,7 @@ def tool_guides():
                    '\nUse spec.checks for generated tests, e.g. [{"var":"stress","finite":true,"min":0,"max":10,"unit":"MPa"}] '
                    'or [{"out":0,"csv":["id","value"]}]. Supply actual project limits. '
                    'For existing outputs omit artifacts and use spec.recheck=true plus checks or tests reading every OUT path. '
-                   'Use memo(action="list") for automatic and explicit notes.'
+                   'Use memo(action="list") for automatic and explicit notes. python(language=true,spec=...) loads PROGRAM. See manual(section=rpl).'
                    '\nSupply save_as=<target> (or work=<target>) on op="python" to close a '
                    'kind="analysis" work item when status=="PASS" and tests=="PASS".'),
     }
@@ -243,6 +243,13 @@ def _execute(session,op,args):
                     proof=json.loads(receipts[0])
                     if isinstance(proof,dict):response=dict(response,proof=proof)
                 except (ValueError,RecursionError):pass
+            records=[s[14:] for s in str(response.get("output","")).splitlines() if s.startswith("SMATER_CLAIMS ")]
+            if (len(records)==1 and len(records[0].encode())<=8192 and
+                    response.get("proof",{}).get("claims")==hashlib.sha256(records[0].encode()).hexdigest()):
+                try:
+                    claims=json.loads(records[0])
+                    if isinstance(claims,dict):response=dict(response,claim_evidence=claims)
+                except (ValueError,RecursionError):pass
             lines=[s[len('SMATER_OBS '):] for s in str(response.get('output','')).splitlines()
                    if s.startswith('SMATER_OBS ')]
             if len(lines)==1:
@@ -276,7 +283,7 @@ def dispatch(session,frame):
         if len(body)>2800:
             blob=session.rt.memory.put_blob(body)
             result={**{k:result[k] for k in ('status','tests','refs','artifacts','next','cell_digest',
-                         'node','incumbent','cost','readback','manifest_recheck','observations','proof','error','ocr_performed') if k in result},'blob':blob,
+                         'node','incumbent','cost','readback','manifest_recheck','observations','proof','claim_evidence','error','ocr_performed') if k in result},'blob':blob,
                          'truncated':True,'preview':body[:1200].decode(errors='ignore'),
                          'hint':('OCR needs a bbox. Inspect crop hints with recall(job, offset).' if result.get('ocr_performed') is False
                                  else 'Use recall(job, offset) or request a smaller page.')}

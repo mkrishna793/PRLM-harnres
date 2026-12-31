@@ -74,3 +74,4 @@ class Handoff(TestCase):
     def test_no_binding_is_not_permission(self):
         self.g.binding.unlink()
         self.assertEqual("missing_binding",self.g.resume()["state"])
+

@@ -27,7 +27,7 @@ CREATE INDEX IF NOT EXISTS wm_kind_status ON wm_notes(kind, status, updated_ns D
 def prepare_memo(item, observed, db):
     """Separate file hints from grounded evidence. Only observed region IDs bind."""
     note=dict(item)
-    if note.get("status")=="verified":
+    if note.get("status")=="verified" or note.get("kind")=="requirement":
         note["status"]="open"
     raw=note.get("refs",())
     if not isinstance(raw,(tuple,list)) or len(raw)>16 or not all(isinstance(r,str) and r for r in raw):

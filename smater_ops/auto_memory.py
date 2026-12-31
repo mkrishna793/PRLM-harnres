@@ -88,6 +88,14 @@ def _prune(c):
     if _exists(c,"eng_nodes"):
         c.execute("""DELETE FROM wm_auto WHERE node IS NOT NULL AND NOT EXISTS
             (SELECT 1 FROM eng_nodes e WHERE e.id=wm_auto.node AND e.state='ACTIVE')""")
+    if _exists(c,"rpl_log") and _exists(c,"eng_nodes"):
+        # Only the compact observation expires. The trace remains auditable.
+        c.execute("""DELETE FROM wm_auto WHERE kind='result' AND value LIKE '% trace %'
+           AND EXISTS (SELECT 1 FROM rpl_log l JOIN rpl_scope s ON s.scope=l.scope
+               WHERE l.handle=substr(wm_auto.value,-64) AND
+               (l.version!=json_extract(s.program,'$.version') OR s.disputed!='{}' OR
+                EXISTS (SELECT 1 FROM json_each(l.body,'$.facts') f
+                   WHERE NOT EXISTS (SELECT 1 FROM eng_nodes n WHERE n.id=f.value AND n.state='ACTIVE'))))""")
     c.execute("""DELETE FROM wm_auto WHERE key IN
                  (SELECT key FROM wm_auto ORDER BY stamp DESC,key LIMIT -1 OFFSET ?)""", (_MAX,))
 
@@ -151,6 +159,9 @@ def observe(wm, op, args, result, *, scope="root"):
             if bad or op=="feedback" or result.get("conflicts"):
                 issue = status if bad else "CONFLICT" if result.get("conflicts") else "REVIEW"
                 _save(c,scope,"risk",op+"."+label,f"{label} {issue}; inspect original tool receipt")
+            elif op=="work" and status=="RESCOPED":
+                _save(c,scope,"requirement",args["name"],
+                      f"Revised {args['name']} to {args['kind']}. Retest and review the changed plan.")
             elif op=="work" and "total" in result:
                 for item in args["items"][:64]:
                     name = _name(item.get("name"),None)
@@ -160,6 +171,10 @@ def observe(wm, op, args, result, *, scope="root"):
             elif op in ("bind","cite","calc","trade","resolve","independent"):
                 for node in (result.get("nodes") or [result.get("node")])[:32]:
                     _from_graph(c,scope,node)
+            elif op=="compute" and args.get("method") in ("rpl","studio") and result.get("handle"):
+                label=str(args.get("goals") or args.get("name") or args.get("objective") or args.get("action"))
+                value=str(result.get("values") or result.get("winner") or result.get("name") or "")
+                _save(c,scope,"result","rpl."+label[:40],f"{status} {value[:110]} trace {result['handle']}")
             elif op=="python" and status=="PASS":
                 if label!=op:
                     _save(c,scope,"result",label,f"{label}: Python ran; confirm engineering checks")

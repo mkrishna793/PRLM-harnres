@@ -115,7 +115,7 @@ class Flow(unittest.TestCase):
             self.base / "work",
             gateway=model,
             remote=remote,
-            expected=[str(self.out)],
+            require_files=False, expected=[str(self.out)],
             require_physics=False,
         ) as session:
             result = session.solve("Reissue the schedule in the requested zip.")

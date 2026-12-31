@@ -152,6 +152,10 @@ def _validate_step(step, label, idx, *, allow_fallback=True):
     op = step.get("op")
     if not isinstance(op, str) or not op:
         raise ValueError(f"{label} requires a string op")
+    if op=="compute" and (references(step.get("method")) or references(step.get("action"))):
+        raise ValueError("Pipeline dispatch must be literal")
+    if op=="compute" and step.get("method") in ("rpl","studio") and step.get("action") in ("object","operation","generator","revise","batch","define","compose","accept","challenge","offer","study","program"):
+        raise ValueError("Operation edits and challenges require their own turn")
     if op in DISALLOWED_OPS:
         raise ValueError(f"op '{op}' is disallowed inside pipeline")
     if op == "python" and isinstance(step.get("spec"), dict) and step["spec"].get("artifacts"):
@@ -225,10 +229,17 @@ def _exec_single(session, op, raw_args, expect, idx, step_results, seen, visible
         elif "_visible" in parent_args:
             exec_args.setdefault("_visible", parent_args["_visible"])
         try:
-            res = dict(session._execute(op, exec_args), tool=op)
+            if op in ("trade","calc") and hasattr(session,"book"):
+                res=session.tool(Frame(inputs=dict(exec_args,op=op),evidence={},children=[],answer=None))
+                # The wire preview is for the model. Downstream steps need the full receipt.
+                if res.get("truncated") and res.get("blob"):
+                    import json
+                    res=dict(json.loads(session.rt.memory.read_blob(res["blob"])),tool=op)
+            else:
+                res = dict(session._execute(op, exec_args), tool=op)
         except _TOOL_ERRORS as exc:
             res = {"tool": op, "status": "FAIL", "error": str(exc)[:240]}
-        if hasattr(session, "wm"):
+        if hasattr(session, "wm") and op not in ("trade","calc"):
             from .auto_memory import observe
             observe(session.wm, op, exec_args, res, scope=scope)
     else:
@@ -281,7 +292,7 @@ def _compact_step(idx, op, status, res, error=None):
     if error:
         row["error"] = str(error)[:220]
     if isinstance(res, dict):
-        for k in ("ref", "tests", "note_status", "key", "count"):
+        for k in ("ref", "tests", "note_status", "key", "count", "strikes"):
             if k in res and k not in row:
                 row[k] = res[k]
         if isinstance(res.get("refs"), list) and res["refs"]:

@@ -21,6 +21,14 @@ def seal(folder,row):
             or not data.get("model_calls") or len(events)!=data["model_calls"]*2+sum(
                 r["event"]=="readback" for r in events)):
         raise ValueError("unverified controller or incomplete audit")
+    if "docker_id" not in row:
+        # The public inventory omits the local immutable image ID. Recover it
+        # from the verified attempt, then export() still checks the whole seal.
+        local=json.loads((folder/"task.json").read_text())
+        if (not local.get("docker_id") or not local.get("healthy") or
+                any(local.get(k)!=v for k,v in row.items())):
+            raise ValueError("attempt provenance differs from task inventory")
+        row=local
     src=folder/"replay"/row["id"]
     record=json.loads((src/"replay.json").read_text())
     if record["task"]!=row["id"] or not (record.get("files") or record.get("final_message")):

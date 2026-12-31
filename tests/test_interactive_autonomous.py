@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from smater_rplm.autonomous import run_ple
+from smater_rplm.autonomous import AutonomousSession, _run_transport
 from smater_rplm.runtime import Reply
 
 
@@ -68,7 +68,7 @@ class LocalControllerTest(unittest.IsolatedAsyncioTestCase):
             patch("smater_rplm.artifact_checks.check_files",
                   return_value=[dict(format="csv")]) as formats,
         ):
-            await run_ple(client, Path(folder), gateway=gateway)
+            await _run_transport(client, Path(folder), gateway=gateway, session_factory=AutonomousSession)
             trace = json.loads((Path(folder) / "run.json").read_text())
         client.done.assert_awaited_once_with("12 kN")
         client.usage.assert_not_called()

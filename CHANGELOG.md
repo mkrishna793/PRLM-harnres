@@ -1,5 +1,14 @@
 # Smater RPLM changelog
 
+## 5.0.0
+
+The [RLB 3.0 SDK](SMATER-V5.md) introduces a shared engineering graph for source evidence, decisions, scenarios and deliverables. The previous workflows remain available.
+
+- Compare alternate interpretations in separate branches, scope assumptions to individual calculations and preserve rejected alternatives in the register.
+- Search a declared design space, screen infeasible choices, reuse calculations and restore interrupted searches from a checkpoint.
+- Check computed values against supplied references and reopen generated deliverables to verify the package.
+- Run the [synthetic pump and motor study](examples/v5_decisions.py) offline. Its results cover that fixture only. For real projects, review source coverage, modeling assumptions and the independence of reference values.
+
 ## 2.1.0
 
 This release brings the engineering controller, Python SDK and document workflow into the same checkout. The package, isolated SDK and MCP status report 2.1.0. Engineering features report 2.1 and document features report 2.2. These subsystem identifiers are independent of the V2 decision protocol.

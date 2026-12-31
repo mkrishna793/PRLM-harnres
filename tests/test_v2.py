@@ -129,7 +129,13 @@ class Isolated(unittest.IsolatedAsyncioTestCase):
             limits={"exec_timeout_sec":30}
             async def exec(self,command,timeout_sec):
                 fixed,payload=command.rsplit(' ',1)
-                data=base64.b64decode(payload).replace(b'/filesystem/project/output',str(root).encode())
+                # Translate the virtual mount using the same two wire formats as the worker.
+                import zlib
+                data=base64.b64decode(payload)
+                packed=not data.startswith(b'{')
+                if packed:data=zlib.decompress(data)
+                data=data.replace(b'/filesystem/project/output',str(root).encode())
+                if packed:data=zlib.compress(data,3)
                 command=fixed+" "+base64.b64encode(data).decode()
                 p=await asyncio.create_subprocess_exec("/bin/bash","-c",command,env={"PATH":os.environ["PATH"]},stdout=asyncio.subprocess.PIPE)
                 stdout,_=await p.communicate()

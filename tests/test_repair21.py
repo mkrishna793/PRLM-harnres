@@ -132,3 +132,4 @@ class RepairReviewTests(unittest.TestCase):
         self.assertIsNone(second['next'])
         self.assertEqual(sorted(first["keys"] + second["keys"]),
                          sorted(["pressure"] + [r['name'] for r in items]))
+

@@ -139,3 +139,4 @@ class Delivery(unittest.TestCase):
         good=r["items"][0]["citation"]
         self.assertEqual(d.index.review(good+" "+good)["checked"],1)
         self.assertNotIn('citation',r['items'][1])
+

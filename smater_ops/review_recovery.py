@@ -1,6 +1,6 @@
 """Operator-only continuation of a file review or a held registered work branch.
 
-Only copies closed, fully consumed attempts to a new world. No application state,
+Copies closed attempts or separately authorized unanswered turns. No application state,
 Python commands, pending replies, or model decisions are replayed.
 """
 import hashlib
@@ -62,20 +62,31 @@ def _tested_manifest(db,root):
     return files
 
 
+def _matches_goal(inp, goal):
+    if "goal_digest" not in inp:
+        return inp.get("question")==goal
+    return (inp.get("question")==goal[:500] and inp.get("next_offset")==500
+            and inp.get("goal_characters")==len(goal)
+            and inp["goal_digest"]==hashlib.sha256(goal.encode()).hexdigest())
+
+
 def _reopen_source_finish(db,blocked,goal,calls,last):
-    """Resume a rejected root finish. Retain evidence and require a fresh decision."""
+    """Recover a rejected finish or a completed static lookup without replay."""
     root,raw,reason=blocked
-    require(reason=="repair limit: Register source evidence from the project",
+    duplicate=reason=="Guardrail: no new dependency"
+    held=bool(last and last.get("answer",{}).get("action")=="hold")
+    require(held or duplicate or reason=="repair limit: Register source evidence from the project",
             "unsupported root blocker")
     task=json.loads(raw)
     inp=task["inputs"]
-    require(task["op"]=="reason" and inp.get("question")==goal and
+    require(task["op"]=="reason" and _matches_goal(inp,goal) and
             not any(inp.get(k) for k in ("role","branch","subtask","repair_of")) and
             not db.execute("SELECT 1 FROM waits WHERE child=?",(root,)).fetchone(),
             "not the captured root")
     require(last and last.get("event")=="decision" and last.get("role")=="root"
             and last.get("turn")==calls and last.get("job")==root and
-            last.get("answer",{}).get("action")=="finish","missing consumed root finish")
+            last.get("answer",{}).get("action")==("hold" if held else "plan" if duplicate else "finish"),
+            "missing consumed root decision")
     require(not db.execute("SELECT 1 FROM budget_units WHERE held!=0").fetchone() and
             db.execute("SELECT 1 FROM budget_units WHERE unit='calls' AND spent=? AND cap>spent",
                        (calls,)).fetchone(),"no safe remaining budget")
@@ -84,11 +95,76 @@ def _reopen_source_finish(db,blocked,goal,calls,last):
             OR json_extract(result,'$.uncertain_execution')
             OR json_extract(result,'$.status')='UNKNOWN' AND json_extract(result,'$.tool') IN ('mcp','python')""",
             (root,)).fetchone(),"incomplete or uncertain operation")
-    files=_tested_manifest(db,root)
-    require(last["answer"].get("artifacts")==[f["path"] for f in files],
-            "finish does not match the tested manifest")
+    if held:
+        note=last["answer"].get("reason")
+        require(isinstance(note,str) and reason and note[:300]==reason and
+                re.search(r"\b[a-f0-9]{64}\b",note),"expected held draft digest")
+        record=db.execute("""SELECT j.result FROM waits w JOIN jobs j ON j.id=w.child
+            WHERE w.parent=? ORDER BY w.rowid DESC LIMIT 1""",(root,)).fetchone()
+        feedback=json.loads(record[0] or "{}") if record else {}
+        require(feedback.get("tool")=="feedback" and feedback.get("status")=="NEEDS_REPAIR"
+                and "No matching automated trace receipt." in feedback.get("reason",""),
+                "not a held register repair")
+        files=[]  # Restore a draft only. Require a new test and a new receipt.
+    elif duplicate:
+        from smater_rplm.scheduler import Guardrail, present_cached
+        jobs=last["answer"].get("jobs")
+        require(isinstance(jobs,list) and len(jobs)==1 and isinstance(jobs[0],dict)
+                and jobs[0].get("op") in ("guide","manual"),"expected one static guide request")
+        matches=[ident for ident,body in db.execute("""SELECT id,task FROM jobs JOIN waits ON child=id
+                 WHERE parent=? AND status='DONE' AND json_extract(task,'$.op')='tool'""",(root,))
+                 if json.loads(body)["inputs"]==jobs[0]]
+        require(len(matches)==1,"no unique completed guide for this decision")
+        try:
+            present_cached(db,root,matches)
+        except Guardrail as exc:
+            raise ValueError("unsafe cached lookup") from exc
+        files=[]
+    else:
+        files=_tested_manifest(db,root)
+        require(last["answer"].get("artifacts")==[f["path"] for f in files],
+                "finish does not match the tested manifest")
     db.execute("UPDATE jobs SET status='READY',reason=NULL WHERE id=? AND status='BLOCKED'",(root,))
     return files
+
+
+def _reopen_plan(db,root,child,inputs,goal,reason,last,calls):
+    """Requeue the same unapproved review after a consumed, malformed finish."""
+    from . import plan_review
+    require(reason=="repair limit: Return PASS or REVISE with primary source refs observed in this child."
+            and inputs.get("subtask") is True and not any(inputs.get(k) for k in ("role","branch","repair_of"))
+            and last and last.get("job")==child and last.get("turn")==calls
+            and last.get("role")=="reason" and last.get("event")=="decision",
+            "not a closed plan review format failure")
+    answer=last.get("answer")
+    require(isinstance(answer,dict) and answer.get("action")=="finish"
+            and answer.get("verdict") not in ("PASS","REVISE"),
+            "only a missing structured verdict can be recovered")
+    require(db.execute("SELECT 1 FROM budget_units WHERE unit='calls' AND cap>spent").fetchone(),
+            "no review budget left")
+    # stage_copy opens ordinary SQLite tuples. Read a mapping snapshot using the
+    # same connection and transaction without changing the caller's row factory.
+    factory=db.row_factory
+    try:
+        db.row_factory=sqlite3.Row
+        state=plan_review._snapshot(db)
+    finally:
+        db.row_factory=factory
+    require(state["ready"] and not state["approved"] and inputs["plan_review_revision"]==state["revision"]
+            and inputs.get("plan_keys")==[n["key"] for n in state["notes"] if n["kind"]=="requirement"]
+            and inputs.get("question")==plan_review.question(goal,state),"plan revision no longer matches")
+    for ident,task,status,result in db.execute("SELECT id,task,status,result FROM jobs"):
+        if ident in (root,child):
+            continue
+        job=json.loads(task)
+        action=job["inputs"] if job["op"]=="tool" else {"op":job["op"]}
+        data=json.loads(result or "{}")
+        require(status=="DONE" and (plan_review.allowed(action) or action["op"]=="feedback") and action["op"]!="reason"
+                and not data.get("artifacts") and not data.get("uncertain_execution")
+                and data.get("status")!="UNKNOWN","unresolved or non-planning work")
+    db.executemany("UPDATE jobs SET status=?,reason=NULL WHERE id=? AND status='BLOCKED'",
+                   (("WAITING",root),("READY",child)))
+    return []
 
 
 def reopen(db, goal, calls, last=None):
@@ -101,13 +177,15 @@ def reopen(db, goal, calls, last=None):
     (root,task,reason),(review,child,why)=blocked
     require(reason==why,"inconsistent blocker")
     first,second=map(json.loads,(task,child))
-    require(first["op"]==second["op"]=="reason" and first["inputs"].get("question")==goal
+    require(first["op"]==second["op"]=="reason" and _matches_goal(first["inputs"],goal)
             and not any(first["inputs"].get(k) for k in ("role","branch","subtask"))
             and db.execute("SELECT 1 FROM waits WHERE parent=? AND child=?",(root,review)).fetchone(),
             "mismatched review identity")
     require(not db.execute("SELECT 1 FROM budget_units WHERE held!=0").fetchone()
             and db.execute("SELECT spent FROM budget_units WHERE unit='calls'").fetchone()[0]==calls,
             "budget does not match the captured decisions")
+    if second["inputs"].get("plan_review_revision"):
+        return _reopen_plan(db,root,review,second["inputs"],goal,reason,last,calls)
     if second["inputs"].get("repair_of"):
         from .diagnostic_recovery import reopen_diagnostic
         return reopen_diagnostic(db,root,review,second["inputs"],reason,last,calls)
@@ -154,6 +232,10 @@ def recover_files(source,files,allowed,originals):
 def source_attempt(parent,ident,row):
     require(re.fullmatch(r"[0-9a-f]{32}",ident or ""),"expected local attempt identifier")
     source=parent/ident
+    if (source/"interrupted-wait.json").is_file():
+        from .pending_recovery import check_wait
+        check_wait(source,row)
+        return source
     require(source.is_dir() and not source.is_symlink() and (source/"failure.json").is_file()
             and not any((source/n).exists() for n in ("sealed.json","grant.json"))
             and not pending(source),"source is not an interrupted closed attempt")
@@ -166,6 +248,9 @@ def source_attempt(parent,ident,row):
 
 
 def stage_copy(source,dest,gateway,goal,allowed,originals):
+    if (source/"interrupted-wait.json").is_file():
+        from .pending_recovery import restore_wait
+        return restore_wait(source,dest,gateway,goal)
     cp=source/"recovery-v2"
     run=json.loads((cp/"run.json").read_text())
     require(run["status"]=="BLOCKED" and not run["unsettled"] and run["handoff"]
@@ -198,6 +283,10 @@ def stage_copy(source,dest,gateway,goal,allowed,originals):
                 adjustment=adjust_local_budget(db,calls)
                 if not files:
                     drafts=captured_drafts(source,allowed,originals)
+            if records[-1]["role"]=="root" and records[-1]["answer"].get("action")=="hold":
+                digests=set(re.findall(r"\b[a-f0-9]{64}\b",records[-1]["answer"].get("reason","")))
+                require(drafts and len(drafts)==len(allowed) and {d["sha256"] for d in drafts}==digests,
+                        "held draft does not match the captured files")
             require(files or adjustment is not None,"draft continuation requires the local MCP")
             outputs=recover_files(source,files or drafts,allowed,originals) if files or drafts else []
     finally:

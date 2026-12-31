@@ -105,6 +105,8 @@ def calculate(kind, inputs, limits=None):
     except ArithmeticError as e:
         raise ValueError("numeric range exceeded") from e
     values = {k:[val,u] for (k,u),val in zip(outputs.items(),y,strict=True)}
+    from smater_rplm import rlb
+    check=rlb.crosscheck(kind,x,values)
     margins = {}
     if limits is None:
         limits = {}
@@ -120,7 +122,7 @@ def calculate(kind, inputs, limits=None):
         margins[k] = [margin,u]
     ok = residual<=1e-9 and all(n>=0 for n,_ in margins.values())
     return dict(status="PASS" if ok else "FAIL",values=values,margins=margins,
-                residual=residual,scope=scope)
+                residual=residual,scope=scope,rlb=check)
 
 
 def frontier(kind, options, limits, objectives):

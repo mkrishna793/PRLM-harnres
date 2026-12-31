@@ -6,10 +6,46 @@ import re
 from smater_rplm.db import canonical
 from smater_rplm.v2_checks import validate_limit, bounds
 
+def register_review(items,refs,review):
+    """Require a model disposition per applicable bound source, distinct from automated checks."""
+    sources={v['ref']:v['path'] for v in items.values()
+             if v.get('ref')!='goal' and v.get('kind')!='excluded'}
+    if not sources:return None
+    hint=('Include audit.register_review={"scope":"how partial scans and applicability were checked",'
+          '"sources":{"bound_ref":"specific register row or clause, value and independent finding"}}. '
+          'Use one observed bound ref per governing document in finish.refs. REVISE for unresolved obligations.')
+    if not isinstance(review,dict) or not isinstance(review.get("sources"),dict):raise ValueError(hint)
+    def valid(note):
+        return isinstance(note,str) and 12<=len(note.strip())<=900 and note.strip().lower() not in {
+            "not reviewed","not applicable","not yet reviewed","not checked yet"}
+    if not valid(review.get("scope")):raise ValueError(hint)
+    reviewed=set()
+    for ref,note in review["sources"].items():
+        if ref not in sources or ref not in refs or not valid(note):raise ValueError(hint)
+        reviewed.add(sources[ref])
+    missing=sorted(set(sources.values())-reviewed)
+    if missing:raise ValueError("Unreviewed register sources: "+", ".join(p.split("/")[-1] for p in missing[:4])+". "+hint)
+    return dict(documents=len(reviewed),digest=_fingerprint(review),authority="model_review")
+
+TRACE = ("V5.0: from smater import documentation,rlb,evidence43. Prefer documentation.Project(paths), bind exact evidence and check repairs() for missing linked clauses before compiling. Graph() uses trace.Ledger.add. Use choose, study, write_register, narrative, verify_register. "
+         "Read rlb.lineage() for source refs and raw inputs. Retain coefficients, competing limits and rejected values with units and citations. "
+         "Reopen actual files. Inspect remaining uncertainty against primary sources. "
+         "V4.0: Use trace.Ledger for sources, derived rows and archived register readback. Review missing cases via trace.compare. from smater import trace,assurance,project,requirements,evidence. Use evidence.scan(paths) to review equation coefficients and distinct table cells, then verify the reopened register with workflow.closeout. Inspect requirements.focus(p,items,query=goal) and follow exceptions. Independently scan book=assurance.inventory(paths) before choosing bounds. "
+         "Review book['items'] and partial scans, including tables. Trace document, clause, value, units and scope both ways. "
+         "Use assurance.reconcile(book,rows) with path,clause,value. Check uncertain rows manually, resolve missing requirements or record a source-backed exclusion. "
+         "Repair only implicated inputs, repeat after rebuild. For register delivery_review include "
+         'audit.register_review={"scope":"how partial scans and applicability were checked","sources":{"bound_ref":"specific register row or clause, value and finding"}}. '
+         "Use one bound ref per governing document, include in refs. REVISE if unresolved. "
+         "Cover each governing requirement, source basis vs design inputs, exceptions, cases and units. "
+         "Use bounds(items,ready=true). In the requested register put the source filename or unique title, "
+         "clause, and numeric limit with units or a short verbatim rule quote in the same row. "
+         "For a converted or paraphrased value use an explicit delivery mapping. "
+         "Use verify.coverage_gaps({clause:text},rows,document=title) to find undeclared obligations. Compare independent cases with verify.governing({case:(demand,capacity)},reported,relative=0.05). "
+         "Investigate sensitive winners and independently compare the register to raw sources beyond the bound list. ")
 GUIDE = """Before cost search use bounds(action="goals") to enumerate the brief. Identify fixed geometry, units, assumptions, min/max, rejected alternatives and governing clauses from original sources. Do not copy arbitrary typical limits. Inspect superseded documents as evidence only. Submit a separate root plan:
 {"op":"bounds","items":[{"name":"span","kind":"fixed","value":3,"unit":"m","ref":"observed-ref","quote":"span = 3 m"}],"ready":true}
 Use min/min, max/max, range/min+max, fixed/value; cite verbatim numeric text and explain conversions in derivation. Use kind rule or excluded with reason for assumptions, scope or rejected criteria. ref="goal" for exact brief text; otherwise read/search or notebook(section="cad") first. Upsert by name, ready=false for incomplete drafts. ready=true attests all hard limits were checked. No simultaneous solve or writes. bounds() pages the register. verify.bounds(numeric_rows,{"span":[3,"m"]}) filters candidates before cost. Never relax limits for cost.
-If required in a register, add delivery to each bound, e.g. {"output":"package.zip","file":"limits.xlsx","sheet":"Limits","clause":"3.2","columns":{"Source":"document","Section":"clause","Limit":"value","Unit":"unit"}}. Source must contain clause and quote. Output must contain these fields together on one row. Inspect rejected as well as governing criteria.
+Use clause on a bound if the exact heading is present in its source excerpt. For custom register fields, add delivery to each bound, e.g. {"output":"package.zip","file":"limits.xlsx","sheet":"Limits","clause":"3.2","columns":{"Source":"document","Section":"clause","Limit":"value","Unit":"unit"}}. Source must contain clause and quote. Output must contain these fields together on one row. Inspect rejected as well as governing criteria.
 Use bounds(action="index") for a compact goal count and bound keys. Pages accept up to 30 whole entries. Reviewers: use bounds(action="inspect") for fresh source contexts and bounds(action="goals") for bullet IDs, follow next via offset. Read originals beyond excerpts. Recompute from raw inputs in a separate tested Python cell. In that cell emit verify.witness({"span":[measured_span,"m"]}) once for all numeric checks. Keep stdout short. Return finish with verdict, refs, answer and audit={"method":"independent calculation description","checks":{"span":[3,"m"],"non_numeric_name":"evidence and rationale"},"coverage":{"g1":"artifact and register location"}}. Use [lowest,highest,"unit"] for repeated values. Cover every registered name and goal ID. REVISE with concrete gaps for omissions, stale clauses, optimistic methods, missing proof or unexplained conflicts."""
 REVIEW = ("Challenge the producer's assumptions against primary drawings, tables and clauses. "
           "Recompute independently, checking both limits, units, fixed geometry, load cases and applicability. "
@@ -26,6 +62,7 @@ def objective(question):
 
 def optimizing(job):
     op=job.get('op')
+    if op=="compute" and job.get("method")=="rpl" and job.get("action")=="study":return True
     if op in ('trade','feasible','optimize','frontier'):return True
     if op=='pipeline':
         steps=job.get('steps')
@@ -36,7 +73,7 @@ def optimizing(job):
     if not isinstance(code,str):return False
     try:tree=ast.parse(code)
     except (SyntaxError,ValueError,RecursionError):return False
-    names={'minimize','linprog','milp','optimize','differential_evolution','least_squares','minimize_scalar'}
+    names={'minimize','linprog','milp','optimize','differential_evolution','least_squares','minimize_scalar','study'}
     for n in ast.walk(tree):
         if isinstance(n,ast.ImportFrom):
             names.update(a.asname for a in n.names if a.asname and a.name in names)
@@ -119,6 +156,11 @@ class Standards:
             if any(item[k] not in map(float,numbers) for k in ('min','max','value') if k in item):
                 data['derivation']=_string(item.get('derivation'),'derivation for converted or derived bound')
             elif 'derivation' in item:data['derivation']=_string(item['derivation'],'derivation')
+        if "clause" in item:
+            from .obligations import link
+            clause=_string(item["clause"],"clause",80)
+            link(data,dict(output="trace",file="row",clause=clause,columns={"clause":"clause"}),raw)
+            data["clause"]=clause
         if "delivery" in item:
             from .obligations import link
             data["delivery"]=link(data,item["delivery"],raw)
@@ -138,11 +180,15 @@ class Standards:
             if ready and not any(r['kind']!='excluded' for r in data['items'].values()):
                 raise ValueError("no applicable constraints")
             from .obligations import contracts
-            contracts(data)
+            contracts(data,self.s._question,getattr(self.s,'expected',()))
             data['ready']=ready
+            auto={}
+            if ready and getattr(self.s,"require_assurance41",False):
+                from .bound_programs import compile_limits
+                auto["auto_rlb"]=compile_limits(self.s,data)
             with self.s.v2.ledger.tx() as c:
                 c.execute("INSERT OR REPLACE INTO standards VALUES(?,?)",(self._version(),canonical(data)))
-            return dict(status='RECORDED',**self.state())
+            return dict(status='RECORDED',**self.state(),**auto)
         if action=="index":
             offset=args.get("offset",0)
             if type(offset)!=int or offset<0:raise ValueError("invalid index offset")
@@ -238,4 +284,7 @@ class Standards:
             if witness.get(name)!=actual:
                 raise ValueError("Missing or inconsistent independent readback for "+name+
                     ". In final tested Python emit verify.witness({name:[measured,unit],...})")
-        return dict(revision=state['revision'],checked=len(data),goals=len(goals),digest=_fingerprint(audit))
+        result=dict(revision=state['revision'],checked=len(data),goals=len(goals),digest=_fingerprint(audit))
+        if getattr(self.s,"register_target",None):
+            result["register_review"]=register_review(data,frame.answer.get("refs") or [],audit.get("register_review"))
+        return result

@@ -1,6 +1,8 @@
 """Contract-aware deliverable checks. No model, no network, no archive extraction."""
 import csv, io, json, math, re, zipfile, hashlib
 from pathlib import Path,PurePosixPath
+if __package__:from . import assurance32 as assurance
+else:import assurance32 as assurance
 
 def _words(text):
     return re.findall(r"[^\W_]+",text.casefold())
@@ -22,7 +24,7 @@ def audit(path,contract=None,*,sources=None,references=(),citation_sink=None):
     Only explicitly named metrics are compared, by stable ID and field name.
     """
     rules=contract or {};path=Path(path)
-    errors=[];warnings=[];values={};prose=[]
+    errors=[];warnings=[];values={};prose=[];trace=None;receipt={}
     def issue(message,hard=True):
         result=errors if hard else warnings
         if len(result)<30:result.append(str(message)[:220])
@@ -33,6 +35,7 @@ def audit(path,contract=None,*,sources=None,references=(),citation_sink=None):
             issue(where+" invalid numeric value")
     def record(row,where):
         relations.record(row,where,current_file)
+        if trace:trace.record({str(k).strip().casefold().replace(" ","_"):v for k,v in row.items()},where,current_file)
         if rules.get("auto"):
             row={str(k).strip().lower().replace(" ","_"):v for k,v in row.items()}
             if "document" in row and "clause" in row and "source" not in row:
@@ -60,7 +63,7 @@ def audit(path,contract=None,*,sources=None,references=(),citation_sink=None):
             if not isinstance(name,str) or not name.strip():
                 issue(where+" empty source");return
             name=name.strip()
-            matches=[s for s in sources if s==name] or [s for s in sources if PurePosixPath(s).name==name]
+            matches=_resolve(name,sources) if rules.get("auto") else ([s for s in sources if s==name] or [s for s in sources if PurePosixPath(s).name==name])
             if len(matches)!=1:issue(f"{where} missing or ambiguous source {name}",not rules.get("auto"))
             elif citation_sink is not None and row.get("clause") and len(citation_sink)<400:
                 citation_sink.append((matches[0],str(row["clause"])[:160],str(row.get("requirement",""))[:250],where))
@@ -81,7 +84,7 @@ def audit(path,contract=None,*,sources=None,references=(),citation_sink=None):
             if i<header_at:continue
             if heads is None:
                 heads=list(row)
-                if (relations.joins or relations.links) and len(set(str(h).strip().casefold() for h in heads if h is not None))!=sum(h is not None for h in heads):
+                if (trace or relations.joins or relations.links) and len(set(str(h).strip().casefold() for h in heads if h is not None))!=sum(h is not None for h in heads):
                     issue(label+" duplicate headers")
                 for k in rules.get("required_columns",[]):
                     if k not in heads:issue(label+" missing column "+str(k))
@@ -132,6 +135,7 @@ def audit(path,contract=None,*,sources=None,references=(),citation_sink=None):
                     table(rows,name);rows=[]
     try:
         relations=_Relations(rules,issue)
+        if "register" in rules:trace=_RegisterTrace(rules["register"],sources,issue)
         if path.suffix.lower()==".zip":
             with zipfile.ZipFile(path) as z:
                 infos=z.infolist()
@@ -156,13 +160,14 @@ def audit(path,contract=None,*,sources=None,references=(),citation_sink=None):
             if path.stat().st_size>128*1024**2:raise ValueError("file inspection size exceeded")
             inspect(path.name,path.read_bytes())
         relations.finish()
+        if trace:receipt["trace"]=trace.finish()
         if references and prose:
             matches={gram:name for name,text in prose for gram in _grams(text)}
             for text in references:
                 match=next((matches[g] for g in _grams(text) if g in matches),None)
                 if match:issue(match+" has a 12-word reference overlap; review attribution",bool(rules.get("forbidden_overlap")))
     except Exception as exc:issue(type(exc).__name__+": "+str(exc))
-    return dict(ok=not errors,errors=errors,warnings=warnings,metrics=len(values))
+    return dict(ok=not errors,errors=errors,warnings=warnings,metrics=len(values),**receipt)
 
 def inspect_room(path,inputs,*,contract=None):
     """Infer safe warnings from supplied file names. Never infer document precedence.
@@ -181,7 +186,7 @@ def inspect_room(path,inputs,*,contract=None):
     for p in inputs:
         p=Path(p)
         if p==path or p.is_symlink() or not p.is_file():continue
-        tags=set(re.findall("[A-Z]+",str(p).upper()))&{"SUPERSEDED","CANCELLED"}
+        tags=set(re.findall("[A-Z]+",str(p).upper()))&{"SUPERSEDED","CANCELLED","CANCELED","OBSOLETE","VOID"}
         sources[str(p)]=list(tags)
         if p.suffix.lower() in (".xlsx",".xlsm"):
             candidates.setdefault(p.name,[]).append(p)
@@ -225,7 +230,7 @@ def _finite_bound(x):
 def validate_limit(row):
     kind=row.get("kind")
     if not isinstance(kind,str) or kind not in _NUMERIC_BOUNDS:
-        raise ValueError("expected min|max|range|fixed")
+        raise ValueError('expected min|max|range|fixed in kind; use {"kind":"max","max":12}, min/min, range/min+max or fixed/value, not op/limit')
     if not isinstance(row.get("unit"),str) or not row["unit"].strip():
         raise ValueError("unit required, use 1 for dimensionless")
     if not all(_finite_bound(row.get(k)) for k in _NUMERIC_BOUNDS[kind]):
@@ -474,7 +479,7 @@ def resource_profile(events,capacities):
     return dict(ok=all(v["margin"]>=0 for v in peaks.values()),peaks=peaks)
 
 
-def proof(paths,checks,coverage,*,profile=None):
+def proof(paths,checks,coverage,*,profile=None,claims=None,probe=None):
     """Emit a compact review receipt. Use one call after independent recomputation.
     checks map names to [observed,operator,limit,unit]; coverage maps goal IDs to artifact locations.
     """
@@ -504,11 +509,325 @@ def proof(paths,checks,coverage,*,profile=None):
         with io.FileIO(p,'r') as stream:
             for block in iter(lambda:stream.read(1024*1024),b''):h.update(block)
         return h.hexdigest()
+    paths=list(paths)
     signed=dict(files=[fingerprint(p) for p in paths],
                 checks=len(checks),goals=len(coverage),ids=digest(sorted(coverage)),
                 resources=len(profile["peaks"]) if profile else 0,locations=digest(coverage),
                 distinct_locations=len({" ".join(v.casefold().split()) for v in coverage.values()}),
                 digest=digest([checks,coverage,profile]))
     if not signed["files"]:raise ValueError("no outputs")
+    if claims is not None or probe is not None:
+        evidence=_claims(paths,checks,claims,probe)
+        signed["claims"]=hashlib.sha256(evidence.encode()).hexdigest()
+        print("SMATER_CLAIMS "+evidence)
     print("SMATER_PROOF "+json.dumps(signed,separators=(',',':')))
     return signed
+
+
+def governing(cases, reported, *, relative=0.0):
+    """Compare independent {case: (demand, capacity)} pairs. Flag sensitivity to relative demand error."""
+    from numbers import Real
+    if (not cases or not isinstance(cases,dict) or not isinstance(relative,Real) or isinstance(relative,bool) or not 0<=relative<1 or
+            any(not isinstance(k,str) or not k or not isinstance(v,(list,tuple)) or len(v)!=2
+                or not all(isinstance(x,Real) and not isinstance(x,bool) and math.isfinite(x) for x in v)
+                or v[0]<0 or v[1]<=0 for k,v in cases.items())):
+        raise ValueError("need named finite nonnegative demands, positive capacities and 0 <= relative < 1")
+    ratios={k:float(d)/float(c) for k,(d,c) in cases.items()}
+    if not all(math.isfinite(v) for v in ratios.values()):raise ValueError("non-finite utilization")
+    peak=max(ratios.values())
+    leaders=sorted(k for k,x in ratios.items() if math.isclose(x,peak,rel_tol=1e-10))
+    possible=sorted(k for k,x in ratios.items() if x*(1+relative)>=peak*(1-relative))
+    return dict(ok=reported in leaders and peak<=1,governing=leaders,peak=peak,
+                possible=possible,sensitive=len(possible)>1,ratios=ratios)
+
+def _tokens(label):
+    label=re.sub(r"(?<![a-z])rev([a-z])(?![a-z])",r"rev \1",str(label).casefold().replace("revision","rev"))
+    return re.findall(r"[^\W\d_]+|\d+",label)
+
+def _resolve(label,sources):
+    """Resolve only unique paths, basenames, or ordered whole title tokens. Preserve revisions."""
+    label=str(label).strip()
+    if label in sources:return [label]
+    exact=[p for p in sources if PurePosixPath(p).name.casefold()==label.casefold()]
+    if exact:return exact
+    words=_tokens(label)
+    if len(words)<2 or not any(x.isalpha() for x in words):return []
+    candidates=[]
+    for path in sources:
+        tokens=_tokens(PurePosixPath(path).stem)
+        if "rev" in words:
+            ix=words.index("rev")
+            if ix+1==len(words) or not any(tokens[j:j+2]==words[ix:ix+2] for j in range(len(tokens))):continue
+        it=iter(tokens)
+        if all(tok in it for tok in words):candidates.append(path)
+    return candidates
+
+def _trace_value(row,value):
+    text=" ".join(str(value).split())
+    if not text or re.search(r"\b(tbd|none|null|unknown|placeholder|nan|pending)\b",text,re.I):return False
+    if __package__:from . import trace35
+    else:import trace35
+    kind=row["kind"]
+    if kind in {"rule","excluded"}:
+        phrase=" ".join(row["quote"].casefold().split())
+        if kind=="rule" and re.fullmatch(trace35._NUM,phrase):
+            return any(assurance._same(float(phrase),v) for v in assurance.numbers(text))
+        return bool(phrase) and phrase in text.casefold()
+    if (kind=="min" and re.search(r"[<≤]|\bmax(?:imum)?\b",text,re.I) or
+        kind=="max" and re.search(r"[>≥]|\bmin(?:imum)?\b",text,re.I)):return False
+    units=str(row["unit"]).strip()
+    unit_pat=re.escape(units).replace(r"\ ",r"\s+")
+    if units.casefold() in {"count","each","ea","1","dimensionless"}:
+        unit_pat=r"(?:count|each|ea)?"
+    numbers=r"(?<![\w.+-])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+    matches=list(re.finditer(numbers+r"\s*"+unit_pat+r"(?![\w/²³^])",text))
+    def same(x,y):return math.isclose(float(x),float(y),rel_tol=1.e-9,abs_tol=1.e-12)
+    if kind=="range":
+        for m in matches:
+            if not same(re.match(numbers,m[0])[0],row['max']):continue
+            before=text[:m.start()]
+            low=re.search("("+numbers+r")\s*(?:"+unit_pat+r")?\s*(?:to|through|…|–|—|-|\.\.)\s*$",before)
+            if low and same(low[1],row['min']):return True
+        return False
+    if kind in ("min","max","fixed") and units in {"1","dimensionless","%"}:
+        want=row[{'fixed':'value','min':'min','max':'max'}[kind]]
+        if trace35.equal(str(want)+('%' if units=='%' else ''),text):return True
+    if not matches:return False
+    expected=row[{'fixed':'value','min':'min','max':'max'}[kind]]
+    if not any(same(re.match(numbers,m[0])[0],expected) for m in matches):return False
+    quote=row.get("quote","")
+    # Extra numerical claims need independent evidence. Do not credit a row
+    # merely because it contains the expected value somewhere.
+    quoted=assurance.numbers(quote)
+    for value in assurance.numbers(text):
+        if not same(value,expected) and not any(same(value,q) for q in quoted):
+            return False
+    qvalues=assurance.quantities(quote)
+    for pair in assurance.quantities(text):
+        if not (same(pair[0],expected) and pair[1]==units) and not assurance._supports(pair,qvalues):
+            return False
+    return True
+
+class _RegisterTrace:
+    """Check actual register rows against the active source-backed requirements."""
+    def __init__(self,rule,sources,issue,book=None):
+        self.file=rule['file'];self.sources=sources or {};self.issue=issue
+        self.book=book
+        self.enumeration=None
+        if rule.get("independent") and rule.get("enumeration"):
+            if __package__:from . import register_scope
+            else:import register_scope
+            self.enumeration=register_scope.resolve(rule,self.sources)
+        if rule.get("independent") and book is None:
+            self.book=assurance.inventory(self.sources)
+        self.pending={};self.matches={};self.rows=0;self.resolved={}
+        self.rule=rule;self.observed=[];self.raw=[]
+        for item in rule['bounds']:
+            if item['name'] in self.pending:raise ValueError("duplicate trace name")
+            self.pending[item['name']]=item
+        if not self.pending:raise ValueError("missing active source bounds for register")
+    def record(self,row,where,filename):
+        if filename!=self.file:return
+        def field(*keys):
+            return next((str(row[k]).strip() for k in keys if row.get(k) is not None),"")
+        source=field("document","source","source_document","source_file","document_path")
+        clause=field("clause","section","reference","source_clause")
+        value=field("value","requirement","limit","constraint")
+        if not any((source,clause,value)):
+            if row and any(_clean_value not in (None,"") for _clean_value in row.values()):
+                self.issue(where+" missing register fields")
+            return
+        self.raw.append((row,where))
+        if (self.rule.get("scope") or "applies_to" in row) and field("applies_to","scope").casefold() in {"","none","null","tbd","unknown","nan"}:
+            self.issue(where+" missing application scope")
+        self.rows+=1
+        if self.rows>10000:raise ValueError("register exceeds 10000 rows")
+        if not source or not clause or not value or any(v.startswith("=") for v in (source,clause,value)):
+            self.issue(where+" missing literal document, clause or value");return
+        if source not in self.resolved:
+            if __package__:from . import trace35
+            else:import trace35
+            self.resolved[source]=trace35.authority(source,self.sources,_resolve,self.book)
+        paths=self.resolved[source]
+        if len(paths)!=1:
+            self.issue(where+" unknown or ambiguous document "+source);return
+        actual=paths[0]
+        if set(self.sources[actual]) & {"SUPERSEDED","CANCELLED","CANCELED","VOID","OBSOLETE"}:
+            self.issue(where+" inactive document "+source);return
+        self.observed.append(dict(path=actual,where=where,clause=clause,value=value+" "+field("unit","units"),role=field("role","requirement"),scope=field("scope","applies_to","items_bound")))
+        for name,item in list(self.pending.items()):
+            if self.enumeration:
+                if not self.enumeration.binds(item,actual,clause):continue
+            elif actual.lstrip("/")!=item["path"].lstrip("/"):continue
+            anchor=item.get('clause') or item.get('anchor','')
+            if (item.get("clause") or re.fullmatch(r"\d+(?:[.-]\d+)+",anchor)) and not re.search(
+                    r"(?<![\d.])"+re.escape(anchor)+r"(?!\d|\.\d)",clause,re.I):continue
+            claim=value+" "+field("unit","units")
+            if self.enumeration:
+                claim=self.enumeration.claim(item,actual,claim,field("how_satisfied","resolution","evidence"),_trace_value)
+            if not _trace_value(item,claim):
+                if self.book is None or item["kind"] in {"rule","excluded","range"}:continue
+                keys=assurance._clause_keys(clause)
+                if len(keys)!=1:continue
+                source_text=self.book["sections"].get(actual,{}).get(keys[0],"")
+                if not source_text or not _trace_value(dict(item,quote=source_text),claim):continue
+            self.matches[name]=where
+            del self.pending[name]
+            break
+    def _mutation_test(self):
+        # Reuse the deployed checker on copies. The source inventory stays fixed.
+        ref=next(iter(self.matches.values()))
+        i=next(i for i,(_,loc) in enumerate(self.raw) if loc==ref)
+        def alter(**fields):
+            def edit(rows):
+                rows[i][0].update(fields)
+                return rows
+            return edit
+        def check(rows):
+            issues=[]
+            probe=_RegisterTrace(self.rule,self.sources,issues.append,self.book)
+            for data,where in rows:probe.record(data,where,self.file)
+            return not issues and not probe.pending
+        edits=dict(document=alter(document=""),clause=alter(clause=""),value=alter(value=""),
+                   revision=alter(document="__unresolved_document_revision__"),
+                   removal=lambda rows:rows[:i]+rows[i+1:])
+        # Replace the entire quantity, so a stale numeric value or unit alone cannot satisfy the row.
+        if not any(item["kind"] in ("excluded","rule") and item["name"] in self.matches
+                   and self.matches[item["name"]]==ref for item in self.rule["bounds"]):
+            if len(self.raw)==1:
+                edits["unknown_unit"]=alter(value="0 __unknown_unit__")
+        if self.rule.get("scope"):edits["scope"]=alter(applies_to="")
+        if not check(self.raw):return 0
+        # Remove the complete declared source, including equivalent duplicate rows.
+        source=self.observed[next(i for i,x in enumerate(self.observed) if x["where"]==ref)]["path"]
+        lost={v["where"] for v in self.observed if v["path"]==source}
+        edits["removal"]=lambda rows:[r for r in rows if r[1] not in lost]
+        verdict=assurance.challenge(check,self.raw,edits)
+        if not verdict["ok"]:self.issue("Verification mutation survived: "+str(verdict["survived"]))
+        return len(verdict['caught'])
+
+    def finish(self):
+        info={}
+        if self.rows>self.rule.get("capacity",10000):self.issue("register exceeds stated row capacity")
+        if self.rule.get("independent"):
+            book=self.book
+            excluded=[dict(ex,path="/"+ex["path"].lstrip("/")) if ex.get("path") and "/"+ex["path"].lstrip("/") in self.sources else ex
+                      for ex in self.rule.get("exclusions",())]
+            checked=(self.enumeration.check(book,self.observed) if self.enumeration
+                     else assurance.reconcile(book,self.observed,exclusions=excluded))
+            if self.rule.get("coverage43"):
+                if __package__:from . import evidence43
+                else:import evidence43
+                coverage=evidence43.coverage(book,self.observed,self.rule["bounds"],excluded)
+                info["coverage43"]=coverage
+                if not coverage["complete"]:
+                    self.issue("Unresolved decision coverage: "+", ".join(coverage["gaps"]+coverage["partial"]))
+            if self.rule.get("authority44"):
+                if __package__:from . import authority44
+                else:import authority44
+                closure=authority44.audit(book,self.observed,self.rule["bounds"],exclusions=excluded)
+                info["authority44"]=authority44.receipt(closure)
+                if not closure["complete"]:
+                    self.issue("Unresolved authority links: "+", ".join(info["authority44"]["gaps"]))
+                if closure['advisory']:checked['verified']=False
+            for error in checked["errors"]:self.issue(error)
+            info["assurance"]={k:v for k,v in checked.items() if k not in ("errors","gaps","candidates","unchecked_rows")}
+            if __package__:from . import project33,rules33
+            else:import project33,rules33
+            p=project33.snapshot(book,self.rule.get("goal",""))
+            compiled=rules33.compile(p)
+            info["review_leads"]=rules33.shortlist(p,compiled,self.observed,limit=3)
+            equations=[x for x in compiled if rules33.evidence.coefficients(x['text'])]
+            missing=rules33._pending(p,equations,self.observed)
+            info['coefficient_review']=dict(candidates=len(equations),pending=len(missing),
+                inspect=[[Path(x['path']).name,x['clause'],x['text'][:100]] for x in missing[:3]])
+            if self.matches and not self.pending:info["mutations"]=self._mutation_test()
+        for name,item in self.pending.items():
+            hint=""
+            if self.enumeration:
+                keys=self.enumeration._key_for_bound(item)
+                if keys:hint=" at "+", ".join(sorted(self.enumeration.records[key][0] for key in keys))
+                hint+=". Include the exact rule excerpt or declared quantity and unit in value or how_satisfied."
+            self.issue(f"Missing register evidence for {name} in {self.file}: check document/revision, clause and value with units"+hint)
+        return dict(**info,rows=self.rows,matched=len(self.matches),missing=list(self.pending)[:16],locations=self.matches)
+
+def coverage_gaps(sections,rows,*,document):
+    """Flag unrepresented normative source sections, including those never declared as bounds.
+    Supply {locator: original text} and rows with document, clause, value. Advisory only:
+    a locator hit does not validate applicability, the design or the numerical value.
+    """
+    if not isinstance(sections,dict) or not document:raise ValueError("expected source sections and document")
+    linked=set()
+    for row in rows:
+        fields={str(k).strip().casefold():v for k,v in row.items()}
+        if str(fields.get('document','')).strip().casefold()!=str(document).strip().casefold():continue
+        value=fields.get('value')
+        if value is None or str(value).strip().casefold() in ('','tbd','pending','none'):continue
+        for part in re.split('[;,]',str(fields.get('clause',''))):
+            linked.add(' '.join(part.casefold().split()))
+    out={}
+    trigger=r'\b(?:shall|must|require[ds]?|minimum|maximum|at least|at most|exceed|prohibited|unless|not permitted|governs?|only|exceptions?)\b|[≤≥]'
+    for clause,raw in sections.items():
+        if ' '.join(str(clause).casefold().split()) in linked:continue
+        text=' '.join(str(raw).split())
+        hit=re.search(trigger,text,re.I)
+        if hit:out[clause]=text[max(0,hit.start()-50):hit.end()+85]
+    return out
+
+
+def partition(expected, **groups):
+    """Prove every ID was assigned exactly once, including across categories."""
+    ids=list(expected)
+    if not ids or len(set(ids))!=len(ids) or not groups:
+        raise ValueError("nonempty unique population and groups required")
+    seen=set()
+    counts={}
+    for label,group in groups.items():
+        entries=list(group)
+        if len(entries)!=len(set(entries)) or seen.intersection(entries):
+            raise ValueError("duplicate or overlapping assignment in "+label)
+        seen.update(entries)
+        counts[label]=len(entries)
+    if seen!=set(ids):
+        raise ValueError("partition has missing or unexpected IDs")
+    return counts
+
+
+def _claims(paths, checks, claims, probe):
+    """Bind each independent measurement to an output, including individual ZIP members."""
+    import zipfile
+    from pathlib import Path
+    if not isinstance(claims,dict) or not 1<=len(claims)<=16:
+        raise ValueError("claims maps each requirement memo key to file[!member]#location")
+    if isinstance(probe,dict):
+        if set(probe)!=set(claims):raise ValueError("probe keys must match claims")
+        probes=probe.values()
+    else:
+        if len(claims)!=1:raise ValueError("supply probe={key:[inputs,expected]} for every claim")
+        probes=[probe]
+    for item in probes:
+        if not isinstance(item,list) or len(item)!=2 or not isinstance(item[0],dict) or not item[0]:
+            raise ValueError("probe=[{input:number},independent_expected] required")
+        _quantity(item[1])
+        for num in item[0].values():_quantity(num)
+    result={}
+    for key,location in claims.items():
+        if key not in checks:
+            raise ValueError("missing named check for "+str(key))
+        selector,sep,where=_label(location).partition("#")
+        artifact,bang,member=selector.partition("!")
+        files=[Path(p) for p in paths if artifact in (str(p),Path(p).name)]
+        if len(files)!=1 or not sep or len(where.strip())<3 or where.strip().lower() in {"tbd","pass","none","n/a","done"}:
+            raise ValueError("use a unique file[!member]#specific field, row or section for "+key)
+        path=files[0]
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError("empty or missing artifact "+artifact)
+        if bang or path.suffix.lower()==".zip":
+            with zipfile.ZipFile(path) as z:
+                items=[i for i in z.infolist() if i.filename==member and not i.is_dir()]
+                if len(items)!=1 or not items[0].file_size:
+                    raise ValueError("give exact nonempty ZIP member for "+key)
+        result[key]=[location,list(checks[key])]
+    data=json.dumps(dict(rows=result,probe=probe),allow_nan=False,separators=(",",":"))
+    if len(data.encode())>8192:raise ValueError("shorten evidence locations to fit 8 KB")
+    return data

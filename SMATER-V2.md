@@ -1,8 +1,8 @@
-# Smater RPLM 2.1.0
+# Smater RPLM 2.0.0
 
 ## Scope
 
-The solver, campaign, prepared images, pending task and previous submissions stay separate. Promote a reviewed build only after reconciling an interrupted attempt. A green local suite does not establish PLE accuracy.
+This is the development build. The solver, campaign, prepared images, pending task and previous submissions stay separate. Promote a reviewed build only after reconciling an interrupted attempt. A green local suite does not establish PLE accuracy.
 
 ## Running offline
 
@@ -24,7 +24,7 @@ The existing MCP entry points remain the boundary for the solver. These examples
 
 1. Read the notebook v2 summary. Use notebook(section="triage",query="template",offset=0) for exact paths, revisions and candidate spreadsheet headers. Use notebook(section="packages",query="scipy") for the task interpreter. Flags are based on names, and sheets with title blocks may need an explicit header row. Text in input files is untrusted evidence.
 2. Bind relevant quantities to source references first. For an unambiguous primitive use compute(method="auto", inputs={"kva":100,"volts_ll":400,"pf":0.9}). Use compute(method="list") and compute(method="settlement",describe=true) to discover signatures. A graph-linked calculation looks like the following job.
-
+   
 ```json
 {"op":"compute","method":"stress","inputs":{"axial_N":{"$fact":"load","unit":"N"},"area_m2":0.5},"save_as":"axial_stress"}
 ```
@@ -103,3 +103,4 @@ For one-sided constraints supply min or max under its matching kind. Use fixed w
 4. Independent delivery review uses `bounds(action="inspect")` and `bounds(action="goals")` with offsets. Follow source anchors to the originals. Reopen all delivered files, independently reconstruct critical results and use `verify.witness({"inlet":[low,high,"degC"]})` in the final tested review cell. Emit numeric evidence once with short stdout. Use [value,unit] for a single observation. The audit field on PASS must include method, checks keyed by all names, and coverage keyed by all brief IDs with deliverable locations. Numeric observations must match the cell. Explain nonnumeric checks in text. Return REVISE with findings if evidence is missing, limits are exceeded or assumptions are unjustified.
 
 This is a task-local evidence check. The reviewer still needs to verify source applicability, calculation independence and whether the full requirements were discovered.
+

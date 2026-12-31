@@ -148,3 +148,18 @@ def engine(spec):
 def assure(spec):
     from .assurance import check
     return check(spec)
+
+
+def calculate(spec=None, **kwargs):
+    from smater_ops.quick import calculate as run
+    return run(**(spec or {}), **kwargs)
+
+
+def frontier(spec=None, **kwargs):
+    from smater_ops.quick import frontier as run
+    return run(**(spec or {}), **kwargs)
+
+
+def rlb(spec):
+    from .rlb import solve
+    return solve(**spec)

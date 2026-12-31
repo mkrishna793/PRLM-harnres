@@ -483,7 +483,7 @@ class Wave5SessionTests(unittest.TestCase):
                            outputs=["/filesystem/out.txt"]),
             # Extra stop in case of feedback:
             dict(action="hold", reason="unexpected extra turn"),
-        ], remote=FakeRemote(), expected=["/filesystem/out.txt"])
+        ], remote=FakeRemote(), require_files=False, expected=["/filesystem/out.txt"])
         res = s.solve("Generate /filesystem/out.txt")
         self.assertEqual(res["status"], "DONE", (res, [f["inputs"].get("role") for f in self.model.frames]))
         review_frame = next(f for f in self.model.frames if f["inputs"].get("role") == "delivery_review")

@@ -46,11 +46,49 @@ class RepairQueue(TaskQueue):
         return self._message("prebuild_pending",
             instruction="Stop polling. Keep this task number. Resume with smater_next after preparation.")
 
+    def _continue(self, marker, row):
+        # Operator-issued, private one-shot permission. The model never supplies
+        # an attempt ID. Existing consumed decisions remain in the source archive.
+        import hashlib
+        from smater_ops.review_recovery import source_attempt
+        from smater_ops.checkpoints import inspect
+        try:
+            if marker.is_symlink() or self.label!="antigravity" or self.busy():
+                raise ValueError("campaign not available")
+            intent=json.loads(marker.read_text())
+            model=json.loads((self.home/"solver-owner.json").read_text())["model"]
+            if (not isinstance(model,str) or not model or intent["number"]!=self.n or
+                    intent["model_sha256"]!=hashlib.sha256(model.encode()).hexdigest()):
+                raise ValueError("identity mismatch")
+            parent=self.home/"attempts"/row["id"]
+            ready=json.loads((self.home/"ready"/(row["id"]+".json")).read_text())
+            source=source_attempt(parent,intent["attempt"],ready)
+            meta=json.loads((source/"dispatch.json").read_text())
+            run=json.loads((source/"recovery-v2/run.json").read_text())
+            if (ready["id"]!=row["id"] or meta["number"]!=self.n or meta["model_label"]!=self.label
+                    or any(p for p in parent.iterdir() if p.is_dir() and p!=source)
+                    or inspect(source)["files"]["project.sqlite3"]!=intent["checkpoint"]
+                    or not 0<run["model_calls"]==intent["calls"]<intent["cap"]):
+                raise ValueError("checkpoint mismatch")
+            marker.rename(marker.with_suffix(".claimed"))
+            self.stage="run"
+            self.proc=self.launch("run",self.n,row,resume_review=source.name)
+            if self.proc is None:
+                raise RuntimeError("runner unavailable")
+            self.record(self._message("continuing",prior_decisions=intent["calls"]))
+            return self._message("waiting",phase="run")
+        except (OSError,KeyError,ValueError,TypeError,RuntimeError):
+            return self._pause("Check the operator continuation, model and checkpoint. No fresh attempt allowed.")
+
     def _advance(self):
         if self.stage=="idle" and self.n<=len(self.rows):
             allowed=published(self.home)
             if allowed is not None and self.n not in allowed:
                 return self._pending()
+            row=self.rows[self.n-1]
+            marker=self.home/"ready"/(row["id"]+".continue.json")
+            if marker.exists():
+                return self._continue(marker,row)
         return super()._advance()
 
     def _closed(self,outcome):
@@ -102,6 +140,8 @@ class ResilientCampaign(Campaign):
 
     def status(self):
         info=super().status()
+        info.update(require_plan_review=True,assurance41=True,study_required=True,requirement_evidence=True,
+                    discovery_rlb=True,rlb_core=True,rlb_version="3.0",decision_graph=True,executable_problem=True,per_requirement_probes=True)
         numbers=published(self.home)
         if numbers is not None:
             prefix=next((n-1 for n in range(1,30) if n not in numbers),29)

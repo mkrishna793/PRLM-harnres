@@ -89,16 +89,25 @@ def _prepare(spec, allowed_paths, client, review=None, *, uploads=None, reports=
         request["report_archive"]=reports
     if re.search(r"\bsmater(?:\b(?!-)|_io\b|_eng\b|_docs\b|_reports\b)",code+"\n"+tests):
         from .sdk import bundle
-        request["sdk_v2"]=bundle()
+        request["sdk_v2"]=bundle(evidence=bool(re.search(r"\b(evidence43|coverage43|authority44|documentation|rlb)\b",code+"\n"+tests)),extended=bool(re.search(r"\b(rlb|documentation|studio|closure|explore|closure40|explore40)\b",code+"\n"+tests)))
     payload = json.dumps(request,ensure_ascii=False,separators=(',',':')).encode()
     if len(payload)>2*1024*1024:
         raise ValueError("Cell exceeds 2 MiB. Use document(build) or divide it into stages.")
     # Preserve the original JSON wire form for small cells and virtual clients.
-    if len(payload)>85000 and not callable(getattr(client,'write_file',None)):
+    # The trusted SDK can exceed this budget by itself. Keep the old untrusted
+    # request ceiling on clients that have no file transfer capability.
+    if len(payload)-len(request.get('sdk_v2',''))>85000 and not callable(getattr(client,'write_file',None)):
         raise ValueError("Client lacks large-cell transport. Use document(build) or smaller cells.")
+    # The worker accepts zlib, including on execution-only clients. Decide whether
+    # file transport is necessary from the actual encoded command length below.
     packed=payload if len(payload)<=85000 else zlib.compress(payload,3)
     prefix='cd / && exec /usr/bin/env -i PATH="$PATH" python3 -I -B -c '+shlex.quote(_WORKER)+' '
     arg=base64.b64encode(packed).decode()
+    if len(prefix.encode())+len(arg)>120000:
+        # Compress only the trusted worker, retaining the literal JSON request on small transports.
+        worker=base64.b64encode(zlib.compress(_WORKER.encode(),9)).decode()
+        loader="import base64,zlib;exec(compile(zlib.decompress(base64.b64decode("+repr(worker)+")),'<smater-worker>','exec'))"
+        prefix='cd / && exec /usr/bin/env -i PATH="$PATH" python3 -I -B -c '+shlex.quote(loader)+' '
     if len(prefix.encode())+len(arg)>120000:
         if not callable(getattr(client,"write_file",None)):
             raise ValueError("Large cell requires task file transport. Use document(build).")
@@ -161,7 +170,7 @@ async def _execute(client,spec,allowed_paths,review):
     uploads=[]
     request,command = _prepare(spec,allowed_paths,client,review,uploads=uploads)
     text=request['code']+'\n'+request['tests']
-    if (re.search(r"\breportlab\b|\b(?:docs|reports|smater_docs|smater_reports)\s*\.\s*build\b|\bfrom\s+smater\.(?:docs|reports)\s+import",text)
+    if (re.search(r"\breportlab\b|\brpl\s*\.\s*publish\b|\b(?:docs|reports|smater_docs|smater_reports)\s*\.\s*build\b|\bfrom\s+smater\.(?:docs|reports)\s+import",text)
             and callable(getattr(client,"write_file",None))):
         from .report_runtime import install
         archive=await install(client)
@@ -255,11 +264,49 @@ class RemoteKernel:
                   "assert all(sum(p.name==name for p in OUT)==1 for name in rules), 'missing or ambiguous declared evidence output'\n"
                   "reports=[verify.inspect_room(p,inputs,contract=rules.get(p.name)) for p in OUT if p.name in rules or p.suffix.lower() in "
                   "('.json','.md','.zip','.xlsx','.xlsm','.csv','.tsv')]\n"
-                  "print(json.dumps(reports)[:3800])")
+                  "for r in reports:\n"
+                  "    if 'trace' in r:\n"
+                  "        r['trace'].pop('locations',None)\n"
+                  "        r['trace']['missing']=r['trace']['missing'][:6]\n"
+                  "def compact(r):\n"
+                  "    tr=r.get('trace',{})\n"
+                  "    return dict(ok=r['ok'],errors=r['errors'][:4],trace={k:tr[k] for k in ('assurance','coverage43','authority44','mutations') if k in tr})\n"
+                  "res=[compact(r) for r in sorted(reports,key=lambda r:(r['ok'],'trace' not in r)) if 'trace' in r or not r['ok']]\n"
+                  "print(json.dumps(res or [compact(r) for r in reports[:2]],separators=(',',':')))")
+            if not getattr(self.triage,'delivery_rules',{}):
+                code=("from smater import verify\nimport json\nfor p in OUT:p.read_bytes()\n"
+                      f"inputs={sources!r}\n"
+                      "reports=[verify.inspect_room(p,inputs) for p in OUT if p.suffix.lower() in "
+                      "('.json','.md','.zip','.xlsx','.xlsm','.csv','.tsv')]\n"
+                      "print(json.dumps(reports)[:3000])")
             checked=self._submit(dict(code=code,tests="assert all(r['ok'] for r in reports), reports",timeout=90),files)
             ok=(checked.get("status")=="PASS" and checked.get("tests")=="PASS" and
                 checked.get("readback")==[a["sha256"] for a in files])
             result["sanity"]={"passed":ok,"details":checked.get("output","")[:1200]}
+            if ok and getattr(self.triage,'delivery_rules',{}):
+                result["sanity"]["register_checked"]=True
+                if any(rule.get("register") for rule in self.triage.delivery_rules.values()):
+                    # The readback verifies selected predicates only. Make unscanned
+                    # sources and uncertain clauses visible to the next model turn.
+                    try:
+                        reports=json.loads(checked.get('output',''))
+                        checks=[r.get('trace',{}).get("assurance") for r in reports if 'trace' in r]
+                    except (TypeError,ValueError,AttributeError):
+                        checks=[]
+                    if any(rule.get("register",{}).get("coverage43") for rule in self.triage.delivery_rules.values()):
+                        coverage=[r['trace']['coverage43'] for r in reports if r.get("trace",{}).get("coverage43")] if checks else []
+                        ok=bool(coverage) and all(x.get("complete") for x in coverage)
+                        result['sanity']['coverage43']=coverage
+                        result['sanity']['register_checked']=ok
+                    expected=sum(bool(r.get('register',{}).get('authority44')) for r in self.triage.delivery_rules.values())
+                    if expected:
+                        records=[r["trace"]["authority44"] for r in reports if r.get("trace",{}).get("authority44")] if checks else []
+                        ok=ok and len(records)==expected and all(r.get('complete') and r.get('digest') for r in records)
+                        result['sanity']['authority44']=records
+                        result['sanity']['register_checked']=ok
+                    result['sanity']['evidence_status']=('checked' if checks and all(
+                        x and x.get("verified") for x in checks) else "review_required")
+            result["sanity"]["passed"]=ok
             if not ok:
                 result.update(status="FAIL",tests="FAIL",artifacts=[],
                    output="Artifact sanity gate failed: "+checked.get("output","")[:1500])

@@ -156,7 +156,7 @@ class AntigravityUpgradeTests(unittest.TestCase):
             plan("python", spec=dict(code="read()", tests="assert True")),
             review,
             final,
-        ], remote=LocalFiles(), expected=[target])
+        ], remote=LocalFiles(), require_files=False, expected=[target])
         res = s.solve("Calculate forensic pressure variance and produce memo")
         self.assertEqual(res["status"], "DONE", res)
         self.assertEqual(res["result"]["delivery"]["review"], "PASS")

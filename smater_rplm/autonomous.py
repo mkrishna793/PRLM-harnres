@@ -65,11 +65,45 @@ _DELIVERY_OPS = frozenset({
 
 
 def delivery_job(job):
+    """Inspect the work inside a batch. Never trust its outer label."""
+    if not isinstance(job,dict) or not isinstance(job.get("op"),str):
+        return False
+    if job["op"]=="pipeline":
+        steps=job.get("steps")
+        if (not isinstance(steps,list) or not 1<=len(steps)<=8 or
+                job.get("on_error","stop")!="stop" or "mode" in job):
+            return False
+        # Nested pipelines and effectful fallback steps are not permitted.
+        for step in steps:
+            if not isinstance(step,dict) or step.get("op")=="pipeline" or not _delivery_step(step):
+                return False
+            if "fallback" in step:
+                other=step["fallback"]
+                if (not isinstance(other,dict) or "fallback" in other or
+                        other.get("op") not in ("facts","manual","guide") or not _delivery_step(other)):
+                    return False
+        return True
+    return _delivery_step(job)
+
+
+def _delivery_step(job):
     """Keep actual builds and named verification work eligible at the reserve."""
-    if job.get("op")=="python":
+    op=job.get("op")
+    if not isinstance(op,str):
+        return False
+    if op=="python":
         spec=job.get("spec")
-        return isinstance(spec,dict) and bool(spec.get("artifacts") or job.get("save_as") or job.get("work"))
-    return job.get("op") in _DELIVERY_OPS
+        return isinstance(spec,dict) and bool(spec.get("artifacts") or job.get("save_as") or job.get("work")
+                    or (spec.get("recheck") is True and spec.get("tests")))
+    if op=="compute" and job.get("method")=="rpl":
+        return job.get("action") in ("describe","challenge","define","compose","inspect","accept","run","study","compare","trace")
+    if op=="document":
+        return job.get("action") in ("check","check_many")
+    if op=="notebook":
+        return job.get("section") in ("work","facts")
+    if op=="guide":
+        return job.get("name") in ("bounds","work","trade","calc","bind","python","independent")
+    return op in _DELIVERY_OPS or op in ("bounds","manual")
 
 
 class AutonomousSession(Session):
@@ -161,7 +195,9 @@ class AutonomousSession(Session):
         if diagnostic is not None:
             return diagnostic
         active_job = getattr(self, '_active_job', None)
-        if active_job and frame.inputs.get('role') != 'delivery_review' and hasattr(self.rt.scheduler, 'capacity'):
+        reviewing=(frame.inputs.get('role')=='delivery_review' or frame.inputs.get("source_challenge")
+                   or frame.inputs.get("plan_review_revision") or frame.inputs.get("repair_of"))
+        if active_job and not reviewing and hasattr(self.rt.scheduler, 'capacity'):
             sched = self.rt.scheduler
             res_fan = min(20, max(4, sched.fanout // 10)) if sched.fanout >= 16 else 0
             res_jobs = min(40, max(8, sched.max_jobs // 10)) if sched.max_jobs >= 32 else 0
@@ -184,7 +220,7 @@ class AutonomousSession(Session):
                         frame,
                         f"Verification reserve reached (fanout {cap['fanout_used']}/{cap['max_fanout']}, "
                         f"jobs {cap['jobs_used']}/{cap['max_jobs']}, calls_left {calls_left}, steps_left {cap['steps_free']}). "
-                        "Stop exploring and proceed directly to python artifact build, checks, and finish.",
+                        "Complete open work first. Use work, bounds, bind, trade or a fail-fast pipeline of those steps, tested python, review and finish.",
                     )
                 allow = min(cap['fanout_free'], cap['jobs_free'])
                 if len(jobs) > allow:
@@ -289,8 +325,13 @@ class AutonomousSession(Session):
             return self._repair(frame,'supply every requested file and match tested output paths exactly')
         instruction,revision=self._review_policy()
         digest=_hash([files,revision]) if revision else _hash(files)
+        if out.get("work_revision"):
+            digest=_hash([digest,out["work_revision"]])
+        binding=getattr(self,"_assurance_binding",lambda:None)()
+        if binding:digest=_hash([digest,binding])
         review=next((c['result'] for c in reversed(frame.children)
-                     if c['op']=='reason' and c['result'].get('reviewed_manifest')==digest),None)
+                     if c['op']=='reason' and c['result'].get('reviewed_manifest')==digest
+                     and (not binding or c['result'].get('verdict')!='PASS' or c['result'].get('assurance41'))),None)
         if review is None:
             progress={}
             for child in reversed(frame.children):
@@ -324,6 +365,8 @@ class AutonomousSession(Session):
             return Plan([Task('reason',dict(role='delivery_review',subtask=True,
                 question=question,
                 files=files,producer=out['cell_digest'],manifest=digest,**progress,
+                **({"assurance_binding":binding} if binding else {}),
+                work_revision=out.get("work_revision",0),
                 **({'standards_revision':revision} if revision else {}),
                 **{k:frame.inputs[k] for k in ('goal_digest','goal_characters','next_offset') if k in frame.inputs}))])
         if review['verdict']!='PASS':
@@ -394,6 +437,13 @@ def output_paths(instruction):
     return sorted(paths)
 
 async def run_ple(client,folder,*,gateway=None,restore=None,capture_paths=()):
+    """Every production transport uses the same RLB engineering policy."""
+    from smater_ops.controller import EngineeringSession as ManagedSession
+    return await _run_transport(client,folder,gateway=gateway,restore=restore,
+                                capture_paths=capture_paths,session_factory=ManagedSession)
+
+
+async def _run_transport(client,folder,*,gateway=None,restore=None,capture_paths=(),session_factory):
     """Run the same protocol and controller for hosted or explicitly injected decisions.
 
     An injected gateway owns its usage record. Never infer provider billing
@@ -463,7 +513,7 @@ async def run_ple(client,folder,*,gateway=None,restore=None,capture_paths=()):
             raise ProtocolError("Output preflight timeout") from exc
 
     def run():
-        with AutonomousSession(source,folder/'workspace',gateway=model,remote=kernel,
+        with session_factory(source,folder/'workspace',gateway=model,remote=kernel,
                 expected=targets,require_files=True,mcp=mcp,limits=limits) as session:
             session.output_preflight=inspect_before_commit
             result=session.solve(goal,seconds=max(1,deadline-loop.time()-1))

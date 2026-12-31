@@ -265,3 +265,4 @@ def balance(incoming,outgoing,*,unit,stored_rate=0.0,absolute=0.0,relative=1e-8)
     tolerance=max(absolute,relative*max(left,right,abs(stored_rate)))
     if not m.isfinite(residual):raise ValueError("balance overflow")
     return dict(unit=unit,residual=residual,tolerance=tolerance,balanced=abs(residual)<=tolerance)
+

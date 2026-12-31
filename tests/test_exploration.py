@@ -39,6 +39,11 @@ class Discovery(unittest.TestCase):
             self.assertEqual(c["result"]["status"],"FAIL")
             self.assertNotIn("text",c["result"])
 
+    def test_inline_goal_alias_in_batch(self):
+        _,frames=self.run_plans([[dict(op="goal",offset=0),dict(op="files")]])
+        self.assertEqual(len(frames),2)
+        self.assertTrue(any(c["result"].get("text","").startswith("Check the pressure") for c in frames[-1]["children"]))
+
     def test_goal_bounded_page_and_progress(self):
         s,frames=self.run_plans([[dict(op="notebook",section="goal",limit=8000)],
                                  [dict(op="notebook",section="goal",offset=2200,limit=1)]])
@@ -72,8 +77,15 @@ class Discovery(unittest.TestCase):
         from examples.antigravity_mcp import RULES
         h=Path(self.enterContext(TemporaryDirectory()))
         status=ResilientCampaign(home=h).status()
-        self.assertEqual(status["harness_version"],"2.1.0")
-        self.assertEqual(status["sdk_version"],"2.1.0")
-        self.assertTrue({"compute","triage","path_read","discovery_progress","sdk_v2"} <= set(status["capabilities"]))
+        self.assertEqual(status["engineering_features"]["recursive_language"],"5.0")
+        self.assertEqual(status["engineering_features"]["rlb_version"],"3.0")
+        self.assertTrue({"sdk_v5","rlb3","decision_graph","source_disposition","robust_search"} <= set(status["capabilities"]))
+        self.assertTrue(status["engineering_features"]["authority44"])
+        self.assertTrue(status["engineering_features"]["documentation44"])
+        self.assertIn("sdk_v33",status["capabilities"])
+        self.assertTrue({"sdk_v44","authority44","documentation44"} <= set(status["capabilities"]))
+        self.assertEqual(status["harness_version"],"5.0.0")
+        self.assertEqual(status["sdk_version"],"5.0.0")
+        self.assertTrue({"compute","triage","path_read","discovery_progress","sdk_v2","sdk_v31","recursive_language"} <= set(status["capabilities"]))
         self.assertIn("from smater import",RULES)
         self.assertFalse(status["grading"])

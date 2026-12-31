@@ -59,3 +59,4 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("attempt",nargs="+",type=Path)
     print(json.dumps([summarize(x) for x in parser.parse_args().attempt],indent=2))
+

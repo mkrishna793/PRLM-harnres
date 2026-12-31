@@ -19,19 +19,9 @@ def stage(dest, *, devin=False):
     for name in ("serve.py", "pyproject.toml", "uv.lock"):
         files[name] = (root/name).read_text(encoding="utf8")
     key = "smater_rplm/autonomous.py"
-    marker = "        with AutonomousSession(source,folder/"
-    if files[key].count(marker) != 1:
+    marker = "from smater_ops.controller import EngineeringSession as ManagedSession"
+    if files[key].count(marker)!=1 or "session_factory=ManagedSession" not in files[key]:
         raise ValueError("Unexpected controller version, review before staging")
-    files[key] = files[key].replace(marker, "        from smater_ops.controller import EngineeringSession as ManagedSession\n"
-                                           "        with ManagedSession(source,folder/")
-    files["smater_rplm/workbench.py"] += "\nfrom smater_ops.quick import calculate, frontier\n"
-    key = "smater_rplm/kernel.py"
-    allowed = '"engine","assure") or not isinstance(spec,dict)'
-    call = 'eng.{name}(json.loads'
-    if files[key].count(allowed)!=1 or files[key].count(call)!=1:
-        raise ValueError("Unrecognized IPython kernel layout")
-    files[key] = files[key].replace(allowed, '"calculate","frontier",'+allowed).replace(
-        call, """eng.{name}({'**' if name in ('calculate','frontier') else ''}json.loads""")
     key="serve.py"
     old='with TemporaryDirectory(prefix="smater-") as folder:'
     if files[key].count(old)!=1:

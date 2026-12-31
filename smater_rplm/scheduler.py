@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from uuid import uuid4
 
-from .db import canonical
+from .db import Database, canonical
 
 
 class Guardrail(RuntimeError):
@@ -44,6 +44,34 @@ class Task:
 class Lease:
     job: str
     ticket: str
+
+
+# Only immutable lookups on the same evidence snapshot may re-present an old
+# result. No new job, dependency, execution receipt or verification is created.
+_CACHED_LOOKUPS = frozenset({"guide", "manual", "recall", "read", "search", "files"})
+
+
+def present_cached(db, parent, children):
+    """Record a bounded view change inside the caller's transaction."""
+    ids = list(dict.fromkeys(children))
+    if not ids:
+        raise Guardrail("no new dependency")
+    for child in ids:
+        row = db.execute("""SELECT task,result FROM jobs JOIN waits ON child=id
+                          WHERE parent=? AND id=? AND status='DONE'""", (parent,child)).fetchone()
+        if not row or not row[1]:
+            raise Guardrail("no new dependency")
+        task, result = map(json.loads,row)
+        if (task["op"] != "tool" or task["inputs"].get("op") not in _CACHED_LOOKUPS
+                or not isinstance(result,dict) or result.get("status") in ("FAIL","UNKNOWN","NEEDS_REPAIR")
+                or result.get("uncertain_execution") or result.get("artifacts")):
+            raise Guardrail("no new dependency")
+    recent = db.execute("""SELECT payload FROM events WHERE kind='job.join'
+                          AND json_extract(payload,'$.parent')=? ORDER BY seq DESC LIMIT 2""",
+                        (parent,)).fetchall()
+    if len(recent)==2 and all(json.loads(r[0]).get("cached") for r in recent):
+        raise Guardrail("repeated cached lookups without progress")
+    Database.event(db, "job.join", {"parent":parent,"children":ids,"cached":True})
 
 
 class Scheduler:
@@ -151,11 +179,15 @@ class Scheduler:
             ]
             return view, evidence, children
 
-    def _join(self, c, parent, children):
+    def _join(self, c, parent, children, *, allow_cached=False):
         before = c.total_changes
         c.executemany("INSERT OR IGNORE INTO waits VALUES(?,?)", [(parent,x) for x in children])
         if c.total_changes == before:
-            raise Guardrail("no new dependency")
+            if not allow_cached:
+                raise Guardrail("no new dependency")
+            present_cached(c, parent, children)
+            c.execute("UPDATE jobs SET status='READY' WHERE id=?", (parent,))
+            return
         # Check the entire connected component, including paths from other parents.
         rows = c.execute("""WITH RECURSIVE component(id) AS (
             SELECT ? UNION SELECT child FROM live_waits JOIN component ON parent=id
@@ -337,5 +369,5 @@ class Scheduler:
                 raise Guardrail("invalid expansion")
             if self._view(c, lease.job)["steps"] >= self.steps:
                 raise Guardrail("no continuation step available")
-            self._join(c, lease.job, [self._submit(c, child) for child in children])
+            self._join(c, lease.job, [self._submit(c, child) for child in children], allow_cached=True)
             return self._view(c, lease.job)["status"]

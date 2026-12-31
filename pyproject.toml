@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smater-rplm"
-version = "2.1.0"
+version = "5.0.0"
 description = "Offline engineering memory and recursive execution with a dedicated IPython worker"
 requires-python = ">=3.11"
 dependencies = [

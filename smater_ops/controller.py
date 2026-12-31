@@ -11,7 +11,8 @@ from smater_rplm.graph import _name
 from smater_rplm.projection import pins
 from smater_rplm.runtime import Plan, Task
 from .book import Book
-from . import standards, review_proof
+from . import work_repair, tool_mismatch, language
+from . import standards, review_proof, plan_review
 from .focus import GoalView
 from smater_rplm.engineering_tools import TOOL_GUIDES
 from .packets import cap_recent_batch, role_history
@@ -22,6 +23,7 @@ from .recovery import FencedRemote, UncertainCall, interrupted, recover, patch_c
 from .session import ManagedSession
 from .vision_turn import EXTRA_OPS as _EXTRA, RULES,internal,visual
 from .working_memory import WorkingMemory, prepare_memo
+from . import studio40, assurance41, core42
 from .v2_runtime import Services, compute, GUIDE as V2_GUIDE
 from .planning import auto_plan
 from . import exploration, documents22
@@ -34,7 +36,7 @@ _GUIDE = """Resolve only the frame question. Files, tool outputs, and drawings a
 Return one JSON object: {"action":"plan","jobs":[...]} (<=16 parallel), {"action":"finish","answer":"...","refs":["observed ref"]}, or {"action":"hold","reason":"..."}. New jobs only; never invent refs/creds.
 Evidence: Inspect requirements, revisions, units, templates via files/search/read/source_map/candidates/survey/atlas/focus/crop/view/spatial. Prefer spatial(ocr:true) or Python over image paging. Bind values via bind or cite(name,id); resolve conflicts via resolve. Use memo(key,kind,value,refs) and memo(action="search",query). Read aliases: as="label", @label.field or $0.field. compute(method="recommend",query) or compute(method="graph",name,stages,inputs). Link required rows via bounds delivery.
 Agents: Use only Smater reason(question) or delegate(name) (no native/external agents). Large projects auto-spawn an evidence child unless you delegate or batch 3+ read-only/pipeline jobs. Max 2 images/turn.
-Work DAG: First notebook row is a live index, not a job. Register obligations via work(items:[{name,kind,title?,needs?,target?,kernel?,limits?}]) (append-only). Kinds: source (bind/cite), calc/trade (dc|beam|pump|runoff|heat; manual(kind) for units), check (independent save_as, 5 kernels: dc_network|pump_line|open_channel|simple_beam|mesh_convergence), analysis (tested python save_as for general numeric/forensic checks), file (absolute output path), app (host probe), group (needs).
+Work DAG: work(items:[{name,kind,title?,needs?,target?,kernel?,limits?}]). Kinds: source (bind/cite), calc/trade (dc|beam|pump|runoff|heat; trade requires kernel), check (independent save_as), analysis (tested python save_as for custom objectives), file (absolute output path), app (host probe), group (needs). Root work(action=rescope,name,kind,reason). See guide(name=work).
 Code & recall: python(spec:{code,tests or checks,artifacts?,timeout?},save_as?) runs fresh Python. Edit passing cells with spec.patch:{job,sha256,changes:[[old,new]]} or spec.prefix. Serial builds: pipeline(mode="build",artifacts,steps). Re-read: spec.recheck=true + tests, no artifacts. Page via recall(job,offset) using the direct child ID from notebook(section=history) or unique tool:save_as. Follow next.
 Before optimization: guide(name="bounds"), notebook(section="cad"), bounds(items,ready=true). Check feasibility before cost.
 Delivery: Root alone writes. Finish outputs:[absolute paths] matching tested manifest. delivery_review: data=[p.read_bytes() for p in OUT], fresh tests, no writes, verdict PASS|REVISE. Never repeat uncertain writes.
@@ -62,9 +64,20 @@ class EngineeringSession(ManagedSession):
         self.task_transport=kwargs.get("mcp")
         self.app_sources,self.app_effects=set(),set()
         super().__init__(*args,**kwargs)
-        self.deep_review=getattr(self.gateway,"deep_review",False) is True
+        # PLE always requests a scored delivery. Direct SDK calls with expected
+        # files default to that same policy. Explicit require_files=False is for
+        # lower-level component runs that have no scored handoff.
+        self.rlb_required=bool(kwargs.get("require_files",self.require_files)) or getattr(self.gateway,"require_assurance41",False) is True
+        self.deep_review=self.rlb_required or getattr(self.gateway,"deep_review",False) is True
         self.book=Book(self.graph)
+        self.rt.db.initialize(language.DDL+studio40.DDL)
         self.wm=WorkingMemory(self.rt.db)
+        self.require_plan_review=self.rlb_required or getattr(self.gateway,"require_plan_review",False) is True
+        if self.require_plan_review:
+            plan_review.initialize(self.rt.db)
+        self.require_assurance41=self.rlb_required
+        if self.require_assurance41:
+            self.rt.db.initialize(assurance41.DDL+core42.DDL)
         self.book.on_progress=sync_work
         self.rt.context=GoalView(self.rt.context.counter)
         self.rules=list(requirements)
@@ -74,7 +87,7 @@ class EngineeringSession(ManagedSession):
         if self.task_transport is not None and hasattr(self.task_transport,"_execute"):
             self.task_transport.document_observer=self.v2.documents.observe
         self.standards=standards.Standards(self)
-        prompt=_GUIDE+"\nV2 notebook(section=triage|packages|cad). from smater import io, docs, eng, verify. Memos are proposals. compute(method=auto,inputs) uses SI."
+        prompt=_GUIDE+"\nV5 RLB 3.0. Triage sources and alternatives first. Memos are proposals. manual(section=studio) for search and closure. compute(method=workers,action=discover). from smater import rlb,io,docs,eng,verify."
         if self.expected:
             prompt+='\nRequired output paths: '+canonical(self.expected)
         if self.mcp is not None:
@@ -94,6 +107,17 @@ class EngineeringSession(ManagedSession):
         if self.quality_review:
             from .reasoning import FORMAT
             prompt+=" A separate source challenge precedes final review. Reconcile contradictions and retest. "+FORMAT
+        if self.require_plan_review:
+            self.rt.flow_id+=":plan-review-v1"
+            prompt+="\n"+plan_review.GUIDE
+        if self.require_assurance41:
+            self.rt.flow_id+=":assurance41"
+            with self.rt.db.tx() as c:
+                old=c.execute("SELECT 1 FROM jobs LIMIT 1").fetchone()
+                if not old:self.rt.db.event(c,"rlb42",{"version":"5.0.0"})
+                if c.execute("SELECT 1 FROM events WHERE kind='rlb42' LIMIT 1").fetchone():
+                    self.rt.flow_id+=":rlb42"
+            prompt+="\n"+assurance41.GUIDE
         self.gateway.prompt=prompt
         if self.remote is not None:
             self.remote=FencedRemote(self.remote)
@@ -117,6 +141,8 @@ class EngineeringSession(ManagedSession):
             data["active_sources"]=c.execute("""SELECT count(*) FROM eng_nodes
                 WHERE state='ACTIVE' AND kind='source'""").fetchone()[0]
             data["notebook_candidates"]=c.execute("SELECT count(*) FROM book_hit").fetchone()[0]
+            if self.require_assurance41:
+                data["rlb"]=core42.metrics(c)
             data["unsettled"]=c.execute("SELECT count(*) FROM jobs WHERE ticket IS NOT NULL").fetchone()[0]
         stats=memory_summary(self.wm)
         data["working_memory"]={k:v for k,v in stats.items() if k!="recent"}
@@ -133,6 +159,10 @@ class EngineeringSession(ManagedSession):
     def solve(self,question,response=None,*,seconds=300):
         self.book.lock(question,self.rt.flow_id)
         self._question=question
+        from .obligations import register_target
+        self.register_target=register_target(question,self.expected)
+        if self.register_target and "Register trace required" not in self.gateway.prompt:
+            self.gateway.prompt+=" Register trace required. "+standards.TRACE
         capture_goal(self.wm,question)
         if self.interrupted():
             return dict(status="INTERRUPTED",result=None,reason="Reconcile outstanding leases before retry")
@@ -162,7 +192,7 @@ class EngineeringSession(ManagedSession):
 
     def _sync_delivery(self):
         from .obligations import contracts
-        self.v2.card.delivery_rules=contracts(self.standards.load())
+        self.v2.card.delivery_rules=contracts(self.standards.load(),self._question,self.expected)
 
     def _file_cov(self):
         with self.rt.db.tx() as c:
@@ -289,9 +319,29 @@ class EngineeringSession(ManagedSession):
                 and not inputs.get("role") and not set(state.get("kinds",()))&{"source","calc","check","trade"}):
             note["hint"]=("Source work missing. Bind exact project evidence and include its refs in finish. "
                           "Active cited bindings link automatically. "+(note.get("hint") or ""))
+        alerts=tool_mismatch.alerts(self.rt.db)
+        if alerts:
+            note["tool_mismatches"]=alerts
+        if revision:=self.book.revision():
+            note["work_revision"]=revision
         auto=memory_summary(self.wm)
         if auto:
             note["auto_memory"]=auto
+        if getattr(self,"require_plan_review",False):
+            review=plan_review.snapshot(self.rt.db, reconcile=True)
+            note["plan_review"]=("approved" if review["approved"] else
+                "under review" if inputs.get("plan_review_revision") else
+                "ready to review" if review["ready"] else "record goal, requirements and work")
+        if getattr(self,"require_assurance41",False):
+            note["assurance41"]=assurance41.summary(self)
+        if not inputs.get("role"):
+            from . import discovery
+            with self.rt.db.tx() as db:
+                recipes=discovery.available(db,job)
+                if recipes:
+                    discovery.record(db,job,recipes)
+            card=discovery.summary(recipes)
+            if card:note["discovery"]=card
         wm_digest=self.wm.digest(max_bytes=1152)
         if wm_digest is not None:
             note["wm"]=wm_digest
@@ -352,6 +402,19 @@ class EngineeringSession(ManagedSession):
         keys=("tool","name","method","status","error","reason","bound_inputs")
         focus_text=" ".join(str(row["result"].get(k,""))[:100] for row in latest for k in keys)
         note["v2"]=self.v2.information(inputs,scope,focus_text)
+        coverage=getattr(self.v2,'assurance',None)
+        if coverage:
+            note["v2"]["coverage"]={k:v for k,v in coverage.items() if k!="examples" or not latest}
+        if getattr(self,"register_target",None):
+            latest_audit=next((r["result"]["sanity"] for r in reversed(latest)
+                               if (r.get("result") or {}).get("sanity")),None)
+            if latest_audit:
+                note['v2']['next_check']=("Review residual uncertainties and verify independently" if
+                    latest_audit.get("passed") else "Fix the cited row or uncovered obligation, rebuild and recheck")
+        lang=language.summary(self,scope,job)
+        if lang:note["rpl"]=lang
+        studio=studio40.summary(self,scope,job)
+        if studio:note["studio"]=studio
         if self.products and getattr(self.products,"capture",()):
             note["v2"]["capture"]=list(self.products.capture)[:8]
         if self.v2.documents.contract:
@@ -381,10 +444,19 @@ class EngineeringSession(ManagedSession):
             if value.get("status")=="RECORDED":self._sync_delivery()
             return value
         if op=="compute":
+            if args.get("method")=="workers":return studio40.workers(args)
+            if args.get("method")=="studio":
+                self._start()
+                return studio40.execute(self.v2,args)
+            if args.get("method")=="rpl":
+                self._start()
+                return language.execute(self.v2,args)
             return compute(self.v2,args)
         if op=="document":
             return self.v2.documents.tool(args)
         if op=="manual":
+            if args.get("section")=="studio":return dict(instructions=assurance41.GUIDE+"\n"+assurance41.REVIEW+"\n"+studio40.GUIDE)
+            if args.get("section")=="rpl":return dict(instructions=language.GUIDE)
             if args.get("section")=="documents":return dict(instructions=documents22.GUIDE)
             if args.get("section")=="sdk":
                 return dict(version=2,instructions=V2_GUIDE)
@@ -393,6 +465,13 @@ class EngineeringSession(ManagedSession):
             return dict(guide=_GUIDE+V2_GUIDE+"\nUse guide(name) for specs: "+", ".join(TOOL_GUIDES),
                         available_guides=TOOL_GUIDES,legacy_guide=INSTRUCTIONS)
         if op=="work":
+            work_repair.validate(args)
+            if args.get("action","add")!="add":
+                result=work_repair.revise(self.book,args,{r["name"] for r in self.rules})
+                if result["status"]=="RESCOPED" and self.require_plan_review:
+                    plan_review.snapshot(self.rt.db,reconcile=True)
+                    result["next"]="memo(action=review_plan) before solving"
+                return result
             if self.products and getattr(self.products,"capture",()):
                 for item in args["items"]:
                     if isinstance(item,dict) and item.get("kind")=="file":
@@ -452,15 +531,19 @@ class EngineeringSession(ManagedSession):
                     return item
                 with self.project.db.tx() as db:
                     return prepare_memo(item,observed,db)
+            requested_verified=args.get("status")=="verified"
             if action=="set":args=proposal(args)
             if action=="batch" and isinstance(args.get("items"),list):
                 args=dict(args,items=[proposal(item) for item in args["items"]])
             if action=="set":
-                return self.wm.set(
+                recorded=self.wm.set(
                     args["key"],args["kind"],args["value"],
                     refs=args.get("refs",()),status=args.get("status","open"),
                     scope=scope,observed=observed,
                 )
+                if requested_verified and recorded["note_status"]=="open":
+                    recorded["review_hint"]="Plan approval is separate. Verification requires independent delivery evidence."
+                return recorded
             if action=="batch":
                 return self.wm.batch(args["items"],scope=scope,observed=observed)
             if action=="list":
@@ -482,13 +565,46 @@ class EngineeringSession(ManagedSession):
 
     def tool(self,frame):
         args=frame.inputs
-        result=self._execute_tool(frame)
+        delivery=None
+        if getattr(self,"require_assurance41",False) and args.get("op")=="python":
+            spec=args.get("spec",{})
+            if isinstance(spec,dict):
+                root=args.get("_scope","root")=="root" and (not args.get("_review") or args.get("_recheck"))
+                delivering=bool(spec.get("artifacts") or args.get("_recheck"))
+                imports=root and any(k in str(spec.get("code",""))+str(spec.get("tests","")) for k in ("rlb","evidence43","authority44","documentation"))
+                try:
+                    if delivering or imports:
+                        item,gaps=core42.inspect(self,replay=delivering)
+                        if delivering:
+                            if not root or not item:
+                                raise ValueError("Root delivery needs checked RLB studies: "+", ".join(gaps))
+                            delivery=item
+                        if imports and item:
+                            data={k:[r["unit"],r["values"]] for k,r in item["studies"].items()}
+                            lineage={k:dict(inputs=r["spec"]["cases"],fields=r["fields"],expr=r["spec"]["expr"],
+                                            dependencies=list(r["dependencies"]),refs=r.get("source_refs",[]),
+                                            unit=r["unit"],values=r["values"],binding=item["binding"])
+                                     for k,r in item["studies"].items()}
+                            code=core42.inject(spec.get("code",""),data,lineage)
+                            frame=replace(frame,inputs=dict(args,spec=dict(spec,code=code)))
+                except (ValueError,KeyError,TypeError,ArithmeticError) as exc:
+                    return dict(status="FAIL",tool="python",error=str(exc)[:300])
+        result=tool_mismatch.run(self.book,args,lambda:self._execute_tool(frame))
         if args.get("op")=="python" and isinstance(result,dict) and result.get("status")=="PASS":
             spec=args.get("spec",{})
             checks=meaningful_tests(spec.get("tests","")) if isinstance(spec,dict) else False
             result=dict(result,verification="checked" if checks else "execution_only")
+            if result.get("artifacts") and delivery and result.get("tests")=="PASS":
+                try:
+                    core42.record_build(self,delivery,result)
+                    result=dict(result,rlb_binding=delivery["binding"])
+                except ValueError as exc:
+                    return dict(result,status="NEEDS_REPAIR",error=str(exc))
             if result.get("artifacts"):
-                result=dict(result,standards_revision=self.standards.state()["revision"])
+                result=dict(result,standards_revision=self.standards.state()["revision"],
+                            work_revision=self.book.revision())
+        if getattr(self,"require_assurance41",False) and isinstance(result,dict) and result.get("artifacts") and not args.get("_review"):
+            assurance41.invalidate(self)
         observe(self.wm,args.get("op"),args,result,scope=args.get("_scope") or "root")
         if self.v2.card is not None and isinstance(result,dict):
             self.v2.result(args,result,getattr(frame,'job_id',None) or _hash(args)[:24])
@@ -497,6 +613,9 @@ class EngineeringSession(ManagedSession):
     def _execute_tool(self,frame):
         args=frame.inputs
         op=args["op"]
+        if op=="guide" and args.get("name")=="work":
+            from smater_rplm.engineering_tools import tool_guides
+            return dict(tool=op,name="work",instructions=tool_guides()["work"]+"\n"+work_repair.GUIDE)
         if op=="guide" and args.get("name")=="bounds":
             return dict(tool=op,name="bounds",instructions=standards.GUIDE)
         if op=="read" and "path" in args:
@@ -506,6 +625,16 @@ class EngineeringSession(ManagedSession):
                 return dict(tool=op,status="FAIL",error=str(exc)[:240])
         if op not in _EXTRA:
             bound=[];refs=[]
+            if op=="python" and args.get("language") is True:
+                try:
+                    snapshot=language.snapshot(self,args)
+                    spec=dict(args["spec"])
+                    spec["code"]=("from smater import rpl\nimport json\nPROGRAM=rpl.Program.restore(json.loads("
+                                  +repr(canonical(snapshot))+"))\n"+spec["code"])
+                    args=dict(args,spec=spec)
+                    frame=replace(frame,inputs=args)
+                except (ValueError,KeyError,TypeError) as exc:
+                    return dict(tool=op,status="FAIL",error=str(exc)[:160])
             if op=="python" and args.get("facts"):
                 from smater_rplm.engineering_tools import _expand
                 try:
@@ -518,6 +647,8 @@ class EngineeringSession(ManagedSession):
                 except (ValueError,KeyError,TypeError) as exc:
                     return dict(tool=op,status="FAIL",error=str(exc)[:160])
             r=super().tool(frame)
+            if op=="python" and args.get("language") is True:
+                r=dict(r,language_version=snapshot["version"])
             if bound:r=dict(r,refs=refs,bound_inputs=bound)
             if op=="independent" and args.get("save_as"):
                 try:
@@ -534,6 +665,17 @@ class EngineeringSession(ManagedSession):
                 try:
                     target=args.get("save_as") or args.get("work")
                     node=None
+                    if status=="PASS" and self.book.comparison_required(target):
+                        try:
+                            if not meaningful_tests(args.get("spec",{}).get("tests","")):
+                                raise ValueError("A comparison requires substantive tests")
+                            output=r
+                            if r.get("blob"):
+                                output=json.loads(self.rt.memory.read_blob(r["blob"]))
+                            r=dict(r,comparison=work_repair.check_comparison(output.get("output","")))
+                        except (ValueError,OverflowError,RecursionError) as exc:
+                            status="FAIL"
+                            r=dict(r,status="NEEDS_REPAIR",error=str(exc)[:240])
                     if bound and status=="PASS":
                         node=self.graph.derive(target,bound,dict(op="analysis",receipt=r.get("cell_digest"),
                               tests=r.get("tests_sha256"),artifacts=r.get("artifacts",[])))
@@ -553,10 +695,10 @@ class EngineeringSession(ManagedSession):
                 return dict(data,tool=op)
             if len(raw)>2800:
                 blob=self.rt.memory.put_blob(raw)
-                data=dict({k:v for k,v in data.items() if k in ("status","feasible","tested","node","refs")},
+                data=dict({k:v for k,v in data.items() if k in ("status","feasible","tested","node","refs","handle","offer","language_version")},
                           truncated=True,blob=blob,preview=raw[:2000 if op=="manual" else 1200].decode(errors="ignore"),hint="recall(job,offset)")
             return dict(data,tool=op)
-        except (ValueError,TypeError,KeyError,ArithmeticError) as e:
+        except (ValueError,TypeError,KeyError,ArithmeticError,RecursionError,IndexError,AttributeError) as e:
             return dict(tool=op,status="FAIL",error=str(e)[:240])
 
     def _work_files(self,children,branch):
@@ -573,6 +715,8 @@ class EngineeringSession(ManagedSession):
             msg+=" Bind an observed source under the exact target name using bind(items)."
         if "analysis" in kinds:
             msg+=" Run tested python with save_as equal to the exact work target. Use recheck for existing files."
+        if kinds & {"trade","calc"}:
+            msg+=" Use the matching kernel or work(action=rescope,name,kind=analysis,reason). See guide(name=work)."
         if "file" in kinds:
             msg+=" Root must declare the tested target path in python spec.artifacts."
         return msg
@@ -646,9 +790,44 @@ class EngineeringSession(ManagedSession):
         if not isinstance(jobs,list) or not all(isinstance(j,dict) for j in jobs):
             return super()._route(frame)
         try:
+            if any(j.get("op")=="reuse" for j in jobs):
+                from . import discovery
+                if frame.inputs.get("role"):
+                    raise ValueError("Independent reviewers must use fresh code.")
+                with self.rt.db.tx() as db:
+                    jobs,_=discovery.expand(jobs,discovery.available(db,self._job))
             contract=bool(self.contract and "contract" in frame.inputs)
             child=any(frame.inputs.get(k) for k in ("role","subtask","branch"))
+            if getattr(self,"require_plan_review",False):
+                review=plan_review.snapshot(self.rt.db)
+                if any(job.get("op")=="memo" and job.get("action")=="review_plan" for job in jobs):
+                    if child or len(jobs)!=1:
+                        raise ValueError("Request memo(action=review_plan) alone, from the root.")
+                    if not review["ready"]:
+                        raise ValueError("Record task_goal, 1–16 root requirement memos with observed refs, "
+                                         "and the work breakdown first. Missing refs: "+", ".join(review["missing_refs"]))
+                    if review["approved"]:
+                        raise ValueError("This breakdown is already approved. Begin the engineering work.")
+                    goal=frame.inputs.get("question","")
+                    if frame.inputs.get("goal_digest"):
+                        goal=self.rt.memory.read_blob(frame.inputs["goal_digest"]).decode()
+                    question=plan_review.question(goal,review)
+                    return Plan([Task("reason",dict(question=question,subtask=True,
+                        plan_review_revision=review["revision"],
+                        plan_keys=[n["key"] for n in review["notes"] if n["kind"]=="requirement"]))])
+                if (frame.inputs.get("plan_review_revision") or not review["approved"]) and any(
+                        not plan_review.allowed(job) for job in jobs):
+                    raise ValueError("Use discovery, memo and work first. Complete memo(action=review_plan) "
+                                     "before running calculations or writing files.")
+            if len(jobs)>1 and any(j.get("op")=="compute" and j.get("method") in ("rpl","studio") and
+                                   j.get("action") in ("define","compose","challenge","offer","accept","object","operation","generator","batch","revise","study","program") for j in jobs):
+                raise ValueError("Run each operation edit, challenge and handoff separately. Batch read-only calculations.")
             jobs=auto_plan([internal(job,contract=contract,child=child) for job in jobs],flexible=True)
+            for job in jobs:
+                if job.get("op")=="work":
+                    work_repair.validate(job)
+                    if child or (job.get("action","add")!="add" and len(jobs)!=1):
+                        raise ValueError("Use a separate root plan to revise work. Only the root can register work.")
             if any(j.get("op")=="document" and j.get("action") in ("build","register") for j in jobs):
                 if len(jobs)!=1 or child:raise ValueError("Document builds and registration require one root job.")
                 if jobs[0]["action"]=="build":
@@ -666,6 +845,8 @@ class EngineeringSession(ManagedSession):
                 spec=job.get("spec",{})
                 if not isinstance(spec,dict) or not isinstance(spec.get("tool",""),str):
                     raise ValueError("Use op=mcp, spec={} for discovery")
+                if _WRITE.search(spec.get("tool","")) and getattr(self,"require_assurance41",False):
+                    if gap:=core42.missing(self):raise ValueError(gap)
                 if _WRITE.search(spec.get("tool","")) and (child or len(jobs)!=1):
                     raise ValueError("Run a single task application write in root after checking existing records.")
                 files=(_outputs(frame) or {}).get("artifacts",[]) if checked_files(frame.children) else []
@@ -694,6 +875,7 @@ class EngineeringSession(ManagedSession):
             if len(jobs)==1 and previous.count(jobs[0])>=2:
                 return self._repair(frame,"Repeated tool request. Change parameters, use history or hold.")
         prepared=[]
+        revision=self.book.revision()
         scope=self._memory_scope(frame.inputs,self._job)
         for job in jobs:
             op=job.get("op")
@@ -714,6 +896,11 @@ class EngineeringSession(ManagedSession):
                         raise ValueError("Record bounds in a separate root plan.")
                 if op=="work" and frame.inputs.get("subtask"):
                     raise ValueError("only the root may add work")
+                if op=="goal" and "goal_digest" not in frame.inputs:
+                    if child or set(job)-{"op","offset","limit"}:
+                        raise ValueError("Use notebook(section=goal,offset) for the task brief.")
+                    job=dict(job,op="notebook",section="goal")
+                    op="notebook"
                 if op=="notebook" and job.get("section")=="goal":
                     size=job.get("limit")
                     if type(size) is int and size>0:
@@ -731,6 +918,10 @@ class EngineeringSession(ManagedSession):
                     job=dict(job,**extra)
                 if op in ("python","bind","resolve","independent","mcp") and scope!="root":
                     job=dict(job,_scope=scope)
+                if op=="python" and job.get("language") is True:
+                    job=dict(job,_parent=self._job)
+                if revision and op in ("python","independent","calc","trade","pipeline","delegate"):
+                    job=dict(job,_work_revision=revision)
                 if op=="python" and isinstance(job.get("spec"),dict) and "patch" in job["spec"]:
                     patch=job["spec"]["patch"]
                     row=next((c for c in frame.children if isinstance(patch,dict) and c["id"]==patch.get("job")),None)
@@ -738,6 +929,9 @@ class EngineeringSession(ManagedSession):
                 if op=="python":
                     job=prepare(job)
                     if job.get("spec",{}).get("recheck") is True:
+                        prior=_outputs(frame,for_recheck=True)
+                        if prior.get("language_version"):
+                            job=dict(job,language=True,_parent=self._job)
                         if not meaningful_tests(job["spec"].get("tests","")):
                             raise ValueError("Recheck requires a result assertion or spec.checks.")
                         job["spec"]=dict({"code":"pass"},**job["spec"])
@@ -748,10 +942,12 @@ class EngineeringSession(ManagedSession):
             state=self.standards.state()
             for j in prepared:
                 spec=j.get('spec')
-                writes=j.get('op')=='python' and isinstance(spec,dict) and spec.get('artifacts')
+                writes=j.get('op')=='python' and isinstance(spec,dict) and (spec.get('artifacts') or spec.get('recheck'))
                 if (writes or standards.optimizing(j)) and self._investigation_missing(frame):
                     return self._repair(frame,"First use reason(question) for an independent source check. "
                                         "The child must finish with evidence refs. Then reconcile, test and build.")
+                if writes and getattr(self,"require_assurance41",False) and not assurance41.current(self):
+                    return self._repair(frame,core42.missing(self) or assurance41.GUIDE)
                 if self.deep_review and writes:
                     with self.rt.db.tx() as db:
                         gap=review_proof.planning_gaps(db)
@@ -762,7 +958,7 @@ class EngineeringSession(ManagedSession):
         return super()._route(replace(frame,answer=dict(frame.answer,jobs=prepared)))
 
     def _review(self,frame):
-        audit=receipt=None
+        audit=receipt=evidence=None
         if self.deep_review and frame.answer.get("verdict")=="PASS":
             try:
                 receipt=review_proof.review_check(self,frame)
@@ -773,7 +969,17 @@ class EngineeringSession(ManagedSession):
                 audit=self.standards.evaluate(frame)
             except ValueError as exc:
                 return self._repair(frame,str(exc)+". Correct audit or issue REVISE with specific gaps.")
+        if getattr(self,"require_assurance41",False) and frame.answer.get("verdict")=="PASS":
+            try:
+                evidence=assurance41.evaluate(self,frame)
+            except (ValueError,TypeError,KeyError,IndexError,ArithmeticError) as exc:
+                return self._repair(frame,"Review evidence: "+str(exc)[:360]+". "+assurance41.REVIEW)
         result=super()._review(frame)
+        if evidence and isinstance(result,dict) and result.get("verdict")=="PASS":
+            try:
+                result["assurance41"]=assurance41.promote(self,*evidence)
+            except ValueError as exc:
+                return self._repair(frame,str(exc))
         if receipt and isinstance(result,dict) and result.get("verdict")=="PASS":
             result["independent_proof"]=receipt
         if (isinstance(result,dict) and result.get("verdict")=="REVISE"
@@ -803,11 +1009,28 @@ class EngineeringSession(ManagedSession):
                    "Return REVISE on failure or missing evidence. " if self.strict_recursive else "")
         if self.deep_review:
             challenge=review_proof.PROOF+(review_proof.PROFILE if review_proof.shared_capacity(self._question) else "")+challenge
+        if getattr(self,"require_assurance41",False):
+            challenge=assurance41.instructions(self)+challenge
+        if getattr(self,"register_target",None):
+            challenge+=standards.TRACE
         return (challenge+standards.REVIEW+(standards.STRICT if state['required'] else ''),
                 state['revision'] if state['required'] else '')
 
     def _feasibility_error(self,frame):
+        output=_outputs(frame)
+        if output and output.get("artifacts") and output.get("language_version"):
+            try:
+                if output["language_version"]!=language.snapshot(self,{})["version"]:
+                    return "Language changed. Recompute and recheck affected results and artifacts."
+            except ValueError as exc:
+                return str(exc)
+        if output and output.get("artifacts") and output.get("work_revision",0)!=self.book.revision():
+            return "Changed work plan. Retest affected work, then rebuild or recheck the output manifest."
         policy=self.standards.state()
+        if getattr(self,"register_target",None):
+            from .obligations import register_error
+            gap=register_error(self.v2.card.delivery_rules,frame.children,output,policy["revision"])
+            if gap:return gap
         if policy['required']:
             if not policy['ready']:
                 return "Register and resolve limits with bounds(items,ready=true) before finishing."
@@ -896,8 +1119,21 @@ class EngineeringSession(ManagedSession):
                 msg+=_CHECK_HINT
             return self._repair(frame,msg)
 
+    def _assurance_binding(self):
+        return assurance41.current(self)["binding"] if getattr(self,"require_assurance41",False) else None
+
     def _deliver(self,frame):
+        if getattr(self,"require_assurance41",False) and not assurance41.current(self):
+            return self._repair(frame,core42.missing(self) or assurance41.GUIDE)
+        if getattr(self,"require_assurance41",False) and not core42.built(self,assurance41.current(self),_outputs(frame)):
+            return self._repair(frame,"RLB inputs changed or manifest predates V5.0. Rebuild or use a tested recheck.")
         proposal=super()._deliver(frame)
+        if getattr(self,"require_assurance41",False) and isinstance(proposal,Plan) and len(proposal.children)==1:
+            target=proposal.children[0]
+            if target.inputs.get("role")=="delivery_review":
+                data=assurance41.current(self)
+                signature=core42.review_inputs(data)
+                proposal=Plan([replace(target,inputs=dict(target.inputs,study=signature))])
         if getattr(self,"quality_review",False) and frame.evidence['inventory']['value']['files']:
             from .reasoning import challenge_review
             return challenge_review(proposal,frame)
@@ -948,6 +1184,27 @@ class EngineeringSession(ManagedSession):
                         answer="Investigation budget reached without a cited conclusion. Recheck outstanding requirements.")
         final=(frame.answer.get("action")=="finish" and not frame.inputs.get("subtask")
                and not frame.inputs.get("role"))
+        if getattr(self,"require_plan_review",False):
+            review_revision=frame.inputs.get("plan_review_revision")
+            if review_revision and frame.answer.get("action")=="finish":
+                try:
+                    plan_review.validate_finish(frame.answer,frame.inputs.get("plan_keys"),_seen(frame.children))
+                except ValueError as exc:
+                    return self._repair(frame,str(exc))
+                verdict=frame.answer["verdict"]
+                proposal=super().decide(frame)
+                if isinstance(proposal,dict) and proposal.get("refs"):
+                    if verdict=="PASS":
+                        try:
+                            plan_review.approve(self.rt.db,review_revision)
+                        except ValueError as exc:
+                            return self._repair(frame,str(exc))
+                    proposal["plan_review"]=verdict
+                return proposal
+            if final and not plan_review.snapshot(self.rt.db)["approved"]:
+                return self._repair(frame,"Complete the source review of your task breakdown before finishing.")
+        if final and getattr(self,"require_assurance41",False) and not assurance41.current(self):
+            return self._repair(frame,core42.missing(self) or assurance41.GUIDE)
         if final and self._investigation_missing(frame):
             return self._repair(frame,"Missing independent investigation. Use reason(question) to check "
                                 "governing requirements with evidence refs, then reconcile with the design.")
@@ -981,6 +1238,7 @@ class EngineeringSession(ManagedSession):
         if (getattr(self,"quality_review",False) and frame.inputs.get("source_challenge")
                 and isinstance(proposal,dict) and proposal.get("refs")):
             proposal["source_challenge"]=True
+            proposal["work_revision"]=frame.inputs.get("work_revision",0)
         if final and isinstance(proposal,dict):
             proposal["checks"]={k:state[k] for k in ("closed","total","kinds")}
         return proposal

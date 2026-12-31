@@ -36,7 +36,8 @@ class Book:
     def __init__(self, graph):
         self.graph = graph
         self.db = graph.db
-        self.db.initialize(DDL)
+        from .work_repair import DDL as repair_schema
+        self.db.initialize(DDL+repair_schema)
 
     def lock(self, question, flow):
         key = hashlib.sha256(canonical([question,flow]).encode()).hexdigest()
@@ -91,7 +92,7 @@ class Book:
             return found
 
     def add(self, items):
-        """Append an immutable obligation DAG. No deletion by a model after a failure."""
+        """Register obligations. Only audited revisions can change a method."""
         if not isinstance(items,list) or not 1<=len(items)<=48:
             raise ValueError("work needs 1..48 items")
         with self.db.tx() as c:
@@ -137,6 +138,15 @@ class Book:
                           ((p,d) for p,*_ in rows for d in sorted(links[p])))
             self.db.event(c,"work.add",dict(names=[r[0] for r in rows]))
         return self.state()
+
+    def revision(self):
+        with self.db.tx() as c:
+            return c.execute("SELECT coalesce(max(revision),0) FROM work_changes").fetchone()[0]
+
+    def comparison_required(self,target):
+        with self.db.tx() as c:
+            return bool(c.execute("""SELECT 1 FROM work_changes JOIN book_work USING(name)
+                WHERE comparison=1 AND kind='analysis' AND target=?""",(target,)).fetchone())
 
     def attempt(self, name, status, node=None):
         with self.db.tx() as c:
@@ -217,7 +227,8 @@ class Book:
                 WHEN 'analysis' THEN NOT EXISTS(SELECT 1 FROM book_attempt a
                   LEFT JOIN eng_nodes n ON n.id=a.node
                   WHERE a.name=w.target AND a.status='PASS'
-                    AND (a.node IS NULL OR n.state='ACTIVE'))
+                    AND (a.node IS NULL OR (n.state='ACTIVE' AND
+                        json_extract(n.payload,'$.result.op')='analysis')))
                 ELSE NOT EXISTS(SELECT 1 FROM eng_nodes n JOIN book_attempt a ON n.id=a.node
                   WHERE a.name=w.target AND n.name=w.target AND n.state='ACTIVE'
                   AND n.kind='result' AND

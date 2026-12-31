@@ -280,7 +280,7 @@ def incremental(stages,inputs,previous=None):
             if k in receipts:parents[k]=receipts[k]["version"]
             return values[k][v["field"]] if "field" in v else values[k]
         args=resolve(stage["inputs"])
-        version=hashlib.sha256(json.dumps([getattr(eng,"_revision","2.1.0"),method,args,parents],
+        version=hashlib.sha256(json.dumps([getattr(eng,"_revision","2.0.0"),method,args,parents],
             sort_keys=True,allow_nan=False).encode()).hexdigest()
         prior=(previous or {}).get("stages",{}).get(name,{})
         if (prior.get("version")==version and "value" in prior
@@ -391,3 +391,4 @@ def read(path, *, page=None, sheet=None, offset=0, limit=None):
     end=min(len(text),offset+limit) if limit else len(text)
     return dict(out,text=text[offset:end],total=len(text),offset=offset,
                 next_offset=end if end<len(text) else None)
+

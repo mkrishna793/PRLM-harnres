@@ -42,7 +42,7 @@ class Kernel:
 
     def tool(self, name, spec, *, timeout=None):
         """Run a fixed operation in a dedicated session, passing arguments only as JSON."""
-        if name not in ("verify","optimize","graph","code","apply","solve","register","engine","assure") or not isinstance(spec,dict):
+        if name not in ("verify","optimize","graph","code","apply","solve","register","engine","assure","calculate","frontier","rlb") or not isinstance(spec,dict):
             raise ValueError("unregistered numerical tool or invalid specification")
         if timeout is None:
             timeout = 90.0 if name=="engine" else 20.0

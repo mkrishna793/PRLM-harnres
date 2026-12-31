@@ -48,3 +48,4 @@ def recommend(query,inputs,limit=5):
         score=(len(known)*5+len(common)+3*(name in terms)-len(extra))
         rows.append((-score,name,dict(name=name,missing=missing,extra=extra,signature=str(sig))))
     return [r[2] for r in sorted(rows)[:limit]]
+

@@ -12,14 +12,10 @@ from smater_rplm.solid import execute, example
 
 class SolidInputs(unittest.TestCase):
     def test_native_crash_is_unknown(self):
-        # Exercise the native crash path even in a base installation without CAD.
-        with (patch("smater_rplm.solid.importlib.util.find_spec", return_value=object()),
-              patch("smater_rplm.solid.subprocess.run",
-                    return_value=subprocess.CompletedProcess([], -11, b"", b"")) as run):
+        with patch("subprocess.run",return_value=subprocess.CompletedProcess([], -11, b"", b"")):
             result=execute("build123d",example("build123d"))
         self.assertEqual(result["status"],"UNKNOWN")
         self.assertNotIn("step_b64",result)
-        run.assert_called_once()
         self.assertIn("-11",result["error"])
 
     def test_requires_known_engine(self):

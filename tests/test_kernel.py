@@ -55,6 +55,13 @@ class KernelTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.kernel.execute("1")
 
+    def test_program_namespace_persists_until_restart(self):
+        self.run_ok("from smater import rpl\nprogram = rpl.Program()\n"
+                    "program.define('double', {'x':'W'}, 'W', '2*x', [[{'x':1},2],[{'x':2},4]], scope='Two equal loads')")
+        self.assertEqual(float(self.run_ok("program.double(x=21)")["result"]),42)
+        self.kernel.restart()
+        self.assertEqual(self.run_ok("'program' in globals()")["result"],"False")
+
     def test_timeout_and_worker_exit_discard_state(self):
         self.run_ok("marker = 7")
         self.assertEqual(self.kernel.execute("import time; time.sleep(5)", timeout=0.1)["status"], "timeout")

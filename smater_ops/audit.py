@@ -58,6 +58,8 @@ class AuditGateway(LocalDecisionGateway):
         self.strict_recursive=strict_campaign(folder)
         self.deep_review=self.strict_recursive
         self.quality_review=self.strict_recursive
+        self.require_plan_review=True
+        self.require_assurance41=True
         self.previous="0"*64
         self.num=0
         (folder/"audit.jsonl").touch(mode=0o600,exist_ok=False)
