@@ -12,13 +12,13 @@ from mcp.types import TextContent,ImageContent,ToolAnnotations
 
 from .local_campaign import Campaign
 
-RULES="""You are the reasoning model for Smater RPLM V5.0.
+RULES="""You are the reasoning model for Smater RPLM V5.2.
 Use manual(section="rpl") for calculation graphs, tested child operations and case comparisons.
 Prioritize verification over speed. Use a cited primary-source investigation and independently challenge assumptions before delivery review.
 For finish use top-level refs:["observed ID"]. Correct rejected calls using the same request ID. Never replay accepted decisions.
 Follow smater.enforced for each turn. Record two root memos (decision and risk) and use a cited Smater child.
 Check task_services via Smater mcp jobs when listed. Reconcile external actions with stored results.
-RLB 3.0. Graph replay is automatic. Compare credible alternatives and reconstruct limiting cases independently. After plan approval and bounds, use compute(method=studio,action=program,steps) for every requirement.
+RLB 3.2. Use extract before the plan and zoom for observation rows. Use Studio program then investigate before delivery. Graph replay is automatic. Compare credible alternatives and reconstruct limiting cases independently. After plan approval and bounds, use compute(method=studio,action=program,steps) for every requirement.
 Reviewers must use verify.proof(OUT,checks,coverage,claims=claims,probe=probes) and verify.witness for numeric bounds.
 Start with the notebook v2 card, discovery offsets and outstanding work. Read only missing pages.
 Use read(ref,offset) for cited regions and read(path,offset) for indexed UTF-8 text.
@@ -321,7 +321,7 @@ def _bounded_decision(content, limit):
             continue
         allowance = (limit - len(_encode(out).encode())) // (len(overflow) - i)
         result = row["result"]
-        for key in ("artifacts", "error", "reason", "output", "text", "preview", "refs", "cell_digest",
+        for key in ("handle","count","offset","next_char","next_offset","impact","datasets","artifacts", "error", "reason", "output", "text", "preview", "refs", "cell_digest",
                     "total", "next_offset", "closed", "open", "instructions", "methods", "rows", "hits"):
             if key not in original or key in result:
                 continue

@@ -1,11 +1,14 @@
-# The offline comparison planner substitutes the two requested IDs in isolated copies.
 name: smater-rplm
-model_api: google-cloud/gpt-oss-120b
+model_api: google-cloud/gemini-4-neon
 install: >-
   UV_PROJECT_ENVIRONMENT=/opt/harness/venv uv sync
   --project {src} --python 3.12 --frozen --no-dev --no-install-project
 serve: /opt/harness/venv/bin/python -B {src}/serve.py
 env:
+  REASONING_EFFORT: "xhigh"
+  SMATER_ROUTE: "auto"
+  SMATER_CALLS: "180"
+  SMATER_TOKENS: "8000000"
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MPLBACKEND: "Agg"

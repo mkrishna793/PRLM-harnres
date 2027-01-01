@@ -17,7 +17,7 @@ GUIDE = (
 )
 
 READ_TOOLS = frozenset({
-    "atlas", "bind", "bounds", "candidates", "cite", "crop", "evidence",
+    "extract", "zoom", "atlas", "bind", "bounds", "candidates", "cite", "crop", "evidence",
     "files", "goal", "guide", "history", "manual", "memo", "notebook", "read", "reason",
     "recall", "resolve", "search", "source_map", "spatial", "survey", "view", "work",
 })
@@ -33,7 +33,7 @@ def allowed(job):
         return job.get("action") in {"help", "read", "find", "check", "check_many"}
     if op == "compute":
         if job.get("method")=="workers":return job.get("action","discover")=="discover"
-        if job.get("method")=="studio":return job.get("action","list") in ("list","catalog","describe","history","trace","inspect","resolve")
+        if job.get("method")=="studio":return job.get("action","list") in ("list","catalog","describe","history","trace","inspect","resolve","research")
         if job.get("method")=="rpl":
             return job.get("action","list") in ("list","describe","plan","decompose","help")
         return job.get("method") in {"list", "recommend", "help"}

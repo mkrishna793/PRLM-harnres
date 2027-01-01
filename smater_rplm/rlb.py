@@ -1,4 +1,4 @@
-"""Smater RLB 3.0 program compiler. Data only, no eval, imports or side effects in programs."""
+"""Smater RLB 3.2 program compiler. Data only, no eval, imports or side effects in programs."""
 import copy
 import math
 from functools import lru_cache
@@ -7,7 +7,7 @@ if __package__:
 else:
     import studio, rpl_math as m
 
-VERSION="3.0"
+VERSION="3.2"
 need=m.require
 
 
@@ -150,6 +150,12 @@ def crosscheck(kind,inputs,reference):
 
 _active={}
 _lineage={}
+_research={}
+
+def research():
+    """Compact current risk decisions in an injected producer cell, never in the reviewer."""
+    return copy.deepcopy(_research)
+
 
 def lineage():
     """Active root studies, input values, upstream keys, sources and host binding."""
@@ -311,3 +317,48 @@ def check_binding(problem):
                  value(n["requirement"],n["index"],unit=n["unit"])==n["value"],
                  "stale RLB binding for "+key)
     return True
+
+if __package__:
+    from .research51 import investigate
+else:
+    from research51 import investigate
+
+
+class _Revision(dict):
+    """Private cache for SDK experiments only. Never admitted as a Studio proof."""
+
+
+def revise(steps, *, previous=None, changes=None):
+    """Branch an experiment. Memoize pure resolved studies, retaining exact dependencies."""
+    if __package__:
+        from . import research51
+    else:
+        import research51
+    base=m.digest(steps)
+    if previous is not None:
+        need(isinstance(previous,_Revision) and previous._base==base,"need a receipt for the same program")
+        specs,order,cache=copy.deepcopy(previous._state)
+        need(m.digest([specs,order,cache])==previous._stamp,"experiment cache changed")
+    else:
+        _,initial,resolved=compile_into(studio.Language(),steps)
+        specs={s["requirement"]:copy.deepcopy(expand(s) if "kernel" in s else s) for s in steps}
+        order=list(initial)
+        cache={m.digest(resolved[k]):initial[k] for k in order}
+    if changes is not None:
+        research51._patch(specs,changes)
+    signatures={}
+    kernels={s["requirement"] for s in steps if "kernel" in s}
+    runs,changed=research51._evaluate(specs,order,cache,kernels,signatures=signatures)
+    affected=set(changed)
+    for k in order:
+        if any(isinstance(v,dict) and v["from"] in affected for x in specs[k]["cases"] for v in x.values()):
+            affected.add(k)
+    result=_Revision(revision=m.digest(specs),changed=changed if previous else order,
+                     reused=[k for k in order if previous and k not in changed],
+                     impacted=[k for k in order if k in affected or previous is None],
+                     values={k:list(r["values"]) for k,r in runs.items()},
+                     units={k:r["unit"] for k,r in runs.items()})
+    result._state=(specs,order,{s:cache[s] for s in signatures.values()})
+    result._stamp=m.digest(result._state)
+    result._base=base
+    return result

@@ -831,3 +831,45 @@ def _claims(paths, checks, claims, probe):
     data=json.dumps(dict(rows=result,probe=probe),allow_nan=False,separators=(",",":"))
     if len(data.encode())>8192:raise ValueError("shorten evidence locations to fit 8 KB")
     return data
+
+
+def reconcile_rows(expected, observed, *, keys, value, unit, atol=0, rtol=0):
+    """Verify individual schedule cells by composite key, independent of row order.
+
+    Input rows are mappings with non-empty string identifiers, finite numbers
+    and explicit, equal unit labels. Convert to common units before comparing.
+    Never merge duplicate keys or accept a matching grand total as evidence.
+    """
+    from collections.abc import Mapping
+    if not isinstance(keys, (tuple, list)) or not keys:
+        raise ValueError("supply one or more identifier columns")
+    columns = [*keys, value, unit]
+    if any(not isinstance(k,str) or not k.strip() for k in columns) or len(set(columns)) != len(columns):
+        raise ValueError("distinct identifier, value and unit columns required")
+    if min(_quantity(atol), _quantity(rtol)) < 0:
+        raise ValueError("negative tolerance")
+
+    def index(rows):
+        result = {}
+        for i, row in enumerate(rows):
+            if not isinstance(row, Mapping) or not all(k in row for k in columns):
+                raise ValueError(f"missing column at row {i}")
+            key = tuple(_label(row[k]) for k in keys)
+            if key in result:
+                raise ValueError(f"duplicate key {key!r}")
+            result[key] = (_quantity(row[value]), _label(row[unit]))
+        if not result:
+            raise ValueError("empty schedule")
+        return result
+
+    left, right = index(expected), index(observed)
+    for key in left:
+        if key not in right:
+            raise ValueError(f"missing key {key!r}")
+        a, u = left[key]
+        b, v = right[key]
+        if u != v or not math.isclose(a, b, rel_tol=rtol, abs_tol=atol):
+            raise ValueError(f"{key!r} expected {a} {u}, observed {b} {v}")
+    if len(right) != len(left):
+        raise ValueError(f"unexpected key {next(k for k in right if k not in left)!r}")
+    return len(left)

@@ -28,7 +28,7 @@ def path_page(corpus,args):
         raise ValueError("Unknown indexed file. Use files() or notebook(section=triage).")
     if formatted:
         # Slice the existing index, preserving native anchors. No repeated parser calls.
-        parts=[];refs=[];pos=0;cap=min(limit,2200)
+        parts=[];refs=[];pos=0;cap=min(limit,5200)
         with corpus.db.tx() as db:
             for ref,anchor,body in db.execute("SELECT ref,anchor,text FROM corpus_chunks WHERE path=? AND text<>'' ORDER BY id",(path,)):
                 block="["+anchor+"] "+body+"\n"
@@ -47,7 +47,7 @@ def path_page(corpus,args):
     text=data.decode("utf-8-sig")
     if offset>len(text):
         raise ValueError(f"Offset past EOF. File length is {len(text)} characters.")
-    end=min(offset+min(limit,2200),len(text))
+    end=min(offset+min(limit,5200),len(text))
     return dict(tool="read",path=path,digest=row[0],offset=offset,total=len(text),
                 text=text[offset:end],next_offset=end if end<len(text) else None,
                 hint="For a citable ref use search(query) or candidates(path).")

@@ -51,7 +51,8 @@ def attach_artifact(spec,files):
     path=s.pop("artifact")
     args=s.get('arguments')
     req=args.get('request') if isinstance(args,dict) else None
-    if (s.get('tool') not in ('nextcloud_mcp_upload_file','upload_file') or family(s.get('server'))!='store'
+    if (s.get('tool') not in ('nextcloud_mcp_upload_file','upload_file') or (family(s.get('server'))!='store'
+            and not (s.get('server')=='apps' and s.get('tool')=='nextcloud_mcp_upload_file'))
             or not isinstance(req,dict) or set(req)!={'path'} or not isinstance(req['path'],str)
             or '..' in PurePosixPath(req['path']).parts or not isinstance(path,str)
             or PurePosixPath(req['path']).name!=PurePosixPath(path).name):

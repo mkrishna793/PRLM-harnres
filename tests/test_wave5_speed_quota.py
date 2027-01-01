@@ -390,7 +390,7 @@ class Wave6ResilienceTests(unittest.TestCase):
         self.assertEqual(
             st["capabilities"],
             ["memo", "pipeline", "analysis", "parallel_readonly", "ocr_autodetect", "media_preview_gate",
-             "sdk_v2", "sdk_v31", "sdk_v33", "sdk_v34", "sdk_v35","sdk_v4","sdk_v41","sdk_v42","sdk_v43","sdk_v44","sdk_v5","rlb3","decision_graph","source_disposition","robust_search","authority44","documentation44","rlb_program","full_plan_replay","studio_study","independent_probe","typed_languages","offline_workers","evidence_closure", "trace_ledger", "evidence_graph", "source_scope", "recursive_composition", "recursive_language", "triage", "packages", "compute", "path_read", "bounds", "cad_annotations", "standards_audit", "document", "capture_paths", "document_check_many", "offline_reports", "discovery_progress",
+             "sdk_v2", "sdk_v31", "sdk_v33", "sdk_v34", "sdk_v35","sdk_v4","sdk_v41","sdk_v42","sdk_v43","sdk_v44","sdk_v5","sdk_v51","sdk_v52","rlb32","extract","zoom","observation_links","hypothesis_tests","rlb31","rlb3","decision_graph","source_disposition","robust_search","authority44","documentation44","rlb_program","full_plan_replay","studio_study","independent_probe","typed_languages","offline_workers","evidence_closure", "trace_ledger", "evidence_graph", "source_scope", "recursive_composition", "recursive_language", "triage", "packages", "compute", "path_read", "bounds", "cad_annotations", "standards_audit", "document", "capture_paths", "document_check_many", "offline_reports", "discovery_progress",
              "branch_recall", "reason", "delegate", "delivery_review"],
         )
 

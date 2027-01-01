@@ -92,7 +92,7 @@ class Repairs(unittest.TestCase):
     def test_sdk_embedded(self):
         from smater_rplm.sdk import bootstrap
         import subprocess,sys
-        r=subprocess.run([sys.executable,"-B","-c",bootstrap()+"\nfrom smater import assurance,rpl\nassert rpl.VERSION=='5.0.0'\nassert assurance.inventory([])['partial']==[]"],capture_output=True)
+        r=subprocess.run([sys.executable,"-B","-c",bootstrap()+"\nfrom smater import assurance,rpl\nassert rpl.VERSION=='5.2.0'\nassert assurance.inventory([])['partial']==[]"],capture_output=True)
         self.assertEqual(r.returncode,0,r.stderr[:200])
     def test_incumbent(self):
         from smater_rplm.rpl import Program

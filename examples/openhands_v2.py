@@ -19,12 +19,11 @@ from examples import openhands_inference as api
 from smater_ops.audit import write_json
 from smater_ops.exploration import repetitive
 from smater_ops.v2_runtime import GUIDE
-from smater_rplm import __version__
 from smater_rplm.decision_channel import pending, respond
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMBERS = range(5,30)
-DEFAULT = ROOT/".smater"/"local-v1"
+DEFAULT = ROOT.parent.parent/"Physical-Engineering"/".smater"/"local-v1"
 BRIEF = """
 You are the decision model inside Smater RPLM V2. Only the current Smater frame
 is actionable. Return one bare JSON decision. No native tools or other agents.
@@ -174,7 +173,7 @@ def cursor(home,rows):
 
 def check_runtime(runtime):
     manifest = read(runtime/"runtime.json")
-    if (read_toml_version(runtime) != __version__ or
+    if (read_toml_version(runtime) != "2.0.0" or
             not {"smater_rplm/sdk.py","smater_ops/v2_runtime.py","smater_ops/worker.py"} <= manifest.keys()):
         raise RuntimeError("requires the complete Smater V2 runtime")
     for path,sha in manifest.items():
@@ -408,7 +407,7 @@ def main(argv=None):
         return
     if home.is_symlink():
         raise ValueError("linked campaign home")
-    home.mkdir(parents=True,exist_ok=True,mode=0o700)
+    home.mkdir(exist_ok=True,mode=0o700)
     if home.stat().st_mode & 0o077:
         raise ValueError("private campaign directory required")
     if args.mode=="pause":

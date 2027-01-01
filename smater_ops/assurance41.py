@@ -98,6 +98,9 @@ def comparisons(rows):
 def evaluate(session,frame):
     item,_=core42.inspect(session,replay=True)
     require(item and item["binding"]==frame.inputs.get("assurance_binding"),"study or sources changed, rerun review")
+    if getattr(session,"require_research",False):
+        from . import research51
+        require(research51.ready(session,item,replay=True),research51.HINT)
     cells=[x["result"] for x in frame.children if x["result"].get("tool")=="python"]
     last=cells[-1] if cells else {}
     claims=last.get("claim_evidence") or {}

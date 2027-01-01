@@ -192,9 +192,20 @@ def reopen(db, goal, calls, last=None):
     if second["inputs"].get("branch"):
         require(isinstance(last,dict) and last.get("turn")==calls,"missing final decision")
         return _return_branch(db,root,review,second["inputs"],reason,last)
-    require(second["inputs"].get("role")=="delivery_review" and
-            re.fullmatch(r"Mandatory context and reserve need \d+, limit is \d+",reason or ""),
-            "only an interrupted context overflow can continue")
+    require(second["inputs"].get("role")=="delivery_review","not a delivery review")
+    if (reason or "").startswith(("repair limit: checklist or goal IDs incomplete:", "repair limit: audit.checks ", "repair limit: audit.coverage ",
+            "repair limit: Include audit.register_review=", "repair limit: Register reference ",
+            "repair limit: Unreviewed register sources:")):
+        answer=(last or {}).get("answer",{})
+        require(last and last.get("job")==review and last.get("turn")==calls and
+                last.get("role")=="delivery_review" and last.get("event")=="decision" and
+                answer.get("action")=="finish" and answer.get("verdict")=="PASS" and
+                isinstance(answer.get("audit"),dict) and
+                db.execute("SELECT 1 FROM budget_units WHERE unit='calls' AND spent<cap").fetchone(),
+                "unconfirmed review retry")
+    else:
+        require(re.fullmatch(r"Mandatory context and reserve need \d+, limit is \d+",reason or ""),
+                "only an interrupted context overflow can continue")
     files=second["inputs"]["files"]
     require(files and any(
         item.get("tool")=="python" and item.get("tests")==item.get("status")=="PASS"
@@ -247,6 +258,23 @@ def source_attempt(parent,ident,row):
     return source
 
 
+def _local_turns(source,records,calls):
+    """Each fresh mailbox contains only the suffix of the cumulative audit."""
+    marker=source/"continuation.json"
+    if not marker.exists():return calls
+    require(not marker.is_symlink(),"linked continuation")
+    history=json.loads(marker.read_text())
+    prior=history.get("prior_decisions")
+    require(type(prior) is int and 0<prior<calls and history.get("replayed") is False
+            and history.get("previous")==records[2*prior-1]["sha256"],
+            "unverified continuation boundary")
+    prefix=hashlib.sha256()
+    with (source/"recovery-v2/audit.jsonl").open("rb") as f:
+        for _ in range(prior*2):prefix.update(f.readline())
+    require(prefix.hexdigest()==history["checkpoint"]["audit.jsonl"],"prior audit changed")
+    return calls-prior
+
+
 def stage_copy(source,dest,gateway,goal,allowed,originals):
     if (source/"interrupted-wait.json").is_file():
         from .pending_recovery import restore_wait
@@ -262,8 +290,9 @@ def stage_copy(source,dest,gateway,goal,allowed,originals):
     require(0<calls==run["usage"]["calls"] and len(records)==2*calls and
             all(e["event"]==("request" if i%2==0 else "decision") and e["turn"]==i//2+1
                 for i,e in enumerate(records)),"non-contiguous audit")
+    local_calls=_local_turns(source,records,calls)
     with db_read(cp/"decisions.sqlite3") as db:
-        require(db.execute("SELECT state,count(*) FROM decisions GROUP BY state").fetchall()==[("consumed",calls)],
+        require(db.execute("SELECT state,count(*) FROM decisions GROUP BY state").fetchall()==[("consumed",local_calls)],
                 "unconsumed decision in checkpoint")
     workspace=dest/"controller/workspace"
     workspace.mkdir(mode=0o700)

@@ -1,0 +1,18 @@
+task,task_id,model,effort,harness,sealed,method,points,decisions,studio_program_events,active_studies,usage_sha256,score_source_sha256
+1,data-hall-mep-routing,gpt-6.2-sol,high,5.0,True,programmatic,91.6364,68,2,6,74b60ac40930b3ed95279f8273bd68c6d21102cddd2b62ce3819edc9388a46ea,e6f58237890f0ffcb7f5a431c7cae6e8d9cd8508f4d3a90e4d15f39ac3995e9c
+1,data-hall-mep-routing,gpt-6.3-astra,high,4.0,True,programmatic,0.0,32,,,440c44103d8c32118327fe8e6f9a89bb37579e03966ab8195da6a5b2d090715a,4ee38f8c198d9b445bff2e70ead72f6c37852c831e2dad6590e3d1275fc0306a
+2,fire-test-validation-memo,gpt-6.2-sol,high,5.0,True,estimated,30.29,39,1,7,40b4a9a75e543801e378d23c51611e6e0e8483a2d95bf84cdbe340ca894f8dfe,516874b6eb677872900daf5a27191b478bce331293ce0d9e1662eb15b2651d79
+2,fire-test-validation-memo,gpt-6.3-astra,high,4.0,True,estimated,37.0192,44,,,82915a9501436ea5f9289167de53f27b3a3e6b66768450609bd490290ff2265d,c76e8a6ae26705d753648bb68210b585e4aa6373918958156ddde129d7316911
+3,data-hall-mep-routing-offset,gpt-6.2-sol,high,5.0,True,programmatic,95.5882,30,1,6,7ce9c5f7ccf42482092904aff674eeb2fabdc23583131ce7606c764ca54ce228,790eee174c03b7f9424e80206d827070c9aa0a3a17dcedaf006784c5685e55ef
+3,data-hall-mep-routing-offset,gpt-6.3-astra,high,4.0,True,programmatic,0.0,36,,,73a5d44b70b29203ba465b22174820c4eb70f43389af42cb78fcebac446dbc72,4ee38f8c198d9b445bff2e70ead72f6c37852c831e2dad6590e3d1275fc0306a
+4,eor-review-corrections,gpt-6.2-sol,high,5.0,True,estimated,23.61,45,1,6,e3d2ead6c28d16df6072440daa136f2846bfe5303fc3bcd6ad62bb1c81ca81fb,2f2bd2cf87b8b6e425ff84e4a0e2acddfcd2c65731c0b8f5c6680232c111af6f
+4,eor-review-corrections,gpt-6.3-astra,high,4.0,True,estimated,25.65,47,,,35008a746ee441a930d1b46ac47c53a6375bfa268d56bc44ee5087dc4ddc77e8,cfd10b77633ad0c3622d95c0d4ad09093edb380148a002e0163c065c6f27d45d
+6,landscape-sheet-revision,gpt-6.2-sol,high,5.0,True,estimated,20.78,42,1,3,080ae5a0f2ce0a4e99f3087a3931c8ddf38426cf49aeb5ffca23caa1ecf29dd4,4dacc9a262c72d2150c2b750b0942de00fbbd51e9f1f056ed2161144026d5f81
+7,data-center-site-model,gpt-6.2-sol,high,5.0,True,programmatic,100.0,39,1,7,7027a4a0cdbf4040951fe587a9a93f3c2179d5fe2a11a91522ef4b96d6df8b8e,55fee3ff8602929924e7136be2f86048cff4b7a66551c58fbf70e5c139032ad3
+8,engineers-estimate-check,gpt-6.2-sol,high,5.0,True,estimated,100,40,1,4,1cf6a3e2d1081a8d3317198e3e64dd5fc8c347618f09d0580181261f867fd861,e33102bc79c6d50b98557e86de323598a2be9ddafc4e95c19ec45ffba6755258
+9,footing-settlement-verification,gpt-6.2-sol,high,5.0,True,estimated,38.71,38,1,4,8002128b2353da2b9fcee702f4cd40ef6a98b1853511c797e4fa7537f867cc09,712d8954f32aac432feab77d3f3ebacee23bb9f57d3be0ddd28e37bd9511c559
+10,solar-supplemental-review,gpt-6.2-sol,high,5.0,True,estimated,84.42,31,1,4,30b3a4d98aefbf386141704a8bd527a5a936cceb9e314bf619bb42c2019df3ea,447dcff9e56429dbc92e274d01dc3c2f29399d3f8aab68187c8eca785d407ee8
+12,frame-extension-method,gpt-6.2-sol,high,5.2,True,programmatic,40.99,109,2,7,5e5d4f3b65bc2cab06844c7f3320e159dd1487d6f41047860e631cf4446d8745,b6385b1103830bd0c4e93850c0c9d6d69fb4ebee149d7712ffed9ce0768db2ec
+13,fire-solve-convergence,gpt-6.2-sol,high,5.2,True,ungraded,,69,2,7,02f47c63a666d67d47903b0eda2da390b26cc6851e5e13cc45f9eec6463db21a,
+15,mv-conveyance-study,gpt-6.2-sol,high,5.0,True,programmatic,21.0413,58,1,5,f8fa861a35a4b5e4d97796fa3d341932cc58baf63a7628229c9fd5958d2f962b,77432c36938ce1779aae55f9d3cc745d85880efd57ce4e4bc4f6cd752912a8d5
+16,data-hall-device-takeoff,Antigravity (model unknown),unknown,5.0,False,diagnostic,93.1752,142,2,5,4b097affc426e7b301d050806b9487e9ffba00bd43faed90eb70e1d130bb2598,fe673ea286f709755d092c15f4b486973b7a8e2681f5d53b8e8c3cc98b8fa592

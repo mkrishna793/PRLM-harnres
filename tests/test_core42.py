@@ -50,7 +50,7 @@ class RequiredExecution(unittest.TestCase):
         self.assertEqual(self.run_job("list")["generators"],[])
         result=self.run_job("program",steps=circuit())
         self.assertEqual(result["values"]["energy"],[48])
-        self.assertEqual(result["graph"]["version"],"3.0")
+        self.assertEqual(result["graph"]["version"],"3.2")
         self.assertIn(["power","energy"],result["graph"]["edges"])
         item=assurance41.current(s)
         self.assertEqual(len(item["studies"]),2)

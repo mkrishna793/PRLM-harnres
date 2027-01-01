@@ -1,4 +1,4 @@
-"""RLB 3.0. Versioned, data-only problem descriptions. No generated Python or unpickling."""
+"""RLB 3.2. Versioned, data-only problem descriptions. No generated Python or unpickling."""
 
 from copy import deepcopy
 from graphlib import TopologicalSorter
@@ -15,7 +15,7 @@ else:
     import rpl_math as m, rpl_ops as ops, studio
 
 need = m.require
-VERSION = "3.0"
+VERSION = "3.2"
 MAX_GRAPH = 4_000_000
 SECTIONS = "nodes operations cases limits objectives references coverage notes envelopes scope conflicts".split()
 
@@ -598,7 +598,7 @@ class Problem:
                 else:
                     import rlb
                 rlb.check_binding(self)
-            need(self._d["version"] == VERSION, "incompatible problem version")
+            need(self._d["version"] in (VERSION, "3.1", "3.0"), "incompatible problem version")
             _plain(self._d)
             for k, n in self._d["nodes"].items():
                 if n["kind"] == "source":

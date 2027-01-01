@@ -17,7 +17,7 @@ def bundle(extended=True, evidence=True):
         for key in ("authority44","documentation"):
             modules[key]=Path(__file__).with_name(key+".py").read_text(encoding="utf8")
     if extended:
-        for key in ("explore40","studio","closure40","rlb_graph","rlb_engine","rlb_delivery","rlb"):
+        for key in ("explore40","studio","closure40","rlb_graph","rlb_engine","rlb_delivery","research51","extract52","rlb"):
             modules[key]=Path(__file__).with_name(key+".py").read_text(encoding="utf8")
     return base64.b64encode(bz2.compress(json.dumps(modules,ensure_ascii=False,separators=(",",":")).encode(),9)).decode()
 
@@ -25,7 +25,7 @@ def bootstrap():
     return f"""import sys, types, json, bz2, base64
 def _load_smater():
     sdk=types.ModuleType("smater")
-    sdk.__version__="5.0.0"
+    sdk.__version__="5.2.0"
     for name,source in json.loads(bz2.decompress(base64.b64decode({bundle()!r}))).items():
         m=types.ModuleType(name)
         exec(compile(source,"<"+name+">","exec"),m.__dict__)
@@ -53,13 +53,14 @@ def install():
     from types import ModuleType
     from . import smater_io,smater_eng,v2_checks,smater_docs,smater_reports
     sdk=ModuleType("smater")
-    sdk.__version__="5.0.0"
+    sdk.__version__="5.2.0"
     import hashlib
     smater_eng._revision=hashlib.sha256(Path(smater_eng.__file__).read_bytes()).hexdigest()
     from . import rpl,assurance32 as assurance
     from . import project33,rules33,workflow33,evidence34,trace35
     from . import studio,closure40,explore40,instruments
-    from . import rlb,evidence43
+    from . import rlb,evidence43,extract52
+    sdk.extract52=extract52
     from . import authority44
     sdk.authority44=authority44
     from . import documentation

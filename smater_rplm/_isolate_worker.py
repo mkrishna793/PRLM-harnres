@@ -34,7 +34,7 @@ if "report_archive" in spec:
 if "sdk_v2" in spec:
     import types,zlib,base64
     sdk=types.ModuleType("smater")
-    sdk.__version__="5.0.0"
+    sdk.__version__="5.2.0"
     raw=base64.b64decode(spec.pop("sdk_v2"))
     if raw.startswith(b'BZh'):
         import bz2

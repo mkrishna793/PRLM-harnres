@@ -222,14 +222,19 @@ class Corpus:
             raise ValueError("Unsupported archive size")
         return self._archive.read_blob(digest, expected_size=row["size"])
 
-    def source_bytes(self, path, digest):
+    def source_bytes(self, path, digest, *, extraction=False):
         """Reopen indexed evidence only if the current bytes match its recorded SHA-256."""
         _check_path(path)
         with self.db.tx() as conn:
-            row = conn.execute("SELECT digest FROM corpus_files WHERE path=? AND status='indexed'",
-                               (path,)).fetchone()
+            row = conn.execute("SELECT digest FROM corpus_files WHERE path=? AND "
+                               "(status='indexed' OR (status='unsupported' AND ?))",
+                               (path, int(extraction is True))).fetchone()
         if not digest or not row or row["digest"] != digest:
             raise ValueError("Unknown path or digest")
+        return self._checked_bytes(path,digest)
+
+    def _checked_bytes(self,path,digest):
+        _check_path(path)
         *parents, name = path.split("/")
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         directory = os.open(self.root, flags)

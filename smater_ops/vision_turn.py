@@ -32,7 +32,7 @@ def visual(job,children):
         c.get("id")==job.get("job") and "image" in c.get("result",{}) for c in children))
 
 
-EXTRA_OPS=frozenset({"document","bounds","compute","work","notebook","calc","trade","cite","manual","memo","pipeline"})
+EXTRA_OPS=frozenset({"extract","zoom","document","bounds","compute","work","notebook","calc","trade","cite","manual","memo","pipeline"})
 # Only unambiguous, read-only discovery calls get envelope compatibility.
 _HELP_FIELDS={
     "manual":{"kind","section"}, "guide":{"name"},
@@ -151,7 +151,7 @@ def _child_batch(db,job,children):
 class VisionTurn:
     def __init__(self,folder,packet):
         self.strict_recursive=strict_campaign(folder)
-        self.assurance41=self.strict_recursive or any(v in packet.get("instructions","") for v in ("V5.0 required","V4.4 required","V4.3 required"))
+        self.assurance41=self.strict_recursive or any(v in packet.get("instructions","") for v in ("V5.2 required","V4.4 required","V4.3 required"))
         self.ident=packet["id"]
         context=packet.get("context")
         frame=context.get("frame",{}) if isinstance(context,dict) else {}
@@ -183,6 +183,13 @@ class VisionTurn:
                         self.latest=_child_batch(db,self.job,self.children)
                     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_strikes'").fetchone():
                         self.tripped={n for n, in db.execute("SELECT target FROM work_strikes WHERE strikes>=2")}
+                    if self.strict_recursive:
+                        units=db.execute("SELECT cap,spent,held,protected,ordinary FROM budget_units WHERE unit='tokens'").fetchone()
+                        if units:
+                            room=max(0,min(units[0]-units[1]-units[2],units[0]-units[3]-units[4]))
+                            self.budget["context_units_left"]=room
+                            if room<12*48000:
+                                self.budget["context_warning"]="Low context budget. Batch required checks and reserve delivery review."
                     jrow=db.execute("SELECT steps FROM jobs WHERE id=?",(self.job,)).fetchone()
                     brow=db.execute("SELECT cap,spent,held FROM budget_units WHERE unit='calls'").fetchone()
                     try:
@@ -255,10 +262,10 @@ class VisionTurn:
         if getattr(self,"assurance41",False):
             info.setdefault("enforced","")
             if self.review:
-                info["enforced"]+=" V5.0 verify.proof requires claims and probe={key:[inputs,expected]} per requirement. See smater.study or compute(method=studio,action=probes,offset=0)."
+                info["enforced"]+=" V5.2 verify.proof requires claims and probe={key:[inputs,expected]} per requirement. See smater.study or compute(method=studio,action=probes,offset=0)."
                 info["study"]=self.child_inputs.get("study")
             elif not self.is_child:
-                info["enforced"]+=" Approve plan and record bounds. Cover each requirement with compute(method=studio,action=program,steps) before building. See manual(section=studio). Preserve competing values and operands via evidence43.Graph."
+                info["enforced"]+=" Approve plan, record bounds. Studio investigate before build. Cover each requirement with compute(method=studio,action=program,steps) before building. See manual(section=studio). Preserve competing values and operands via evidence43.Graph."
         for k in ("steps_used","steps_left","calls_used","calls_left","calls_held","fanout_used","fanout_left","jobs_used","jobs_left"):
             if k in self.budget:
                 info[k]=self.budget[k]
@@ -369,6 +376,8 @@ class VisionTurn:
         if getattr(self,"discovery",None) or any(j.get("op")=="reuse" for j in jobs):
             from .discovery import expand
             jobs,self.reused=expand(jobs,getattr(self,"discovery",{}))
+        from .research51 import combine
+        jobs=combine(jobs)
         jobs=[internal(j,contract=self.contract,child=self.is_child) for j in jobs]
         if getattr(self,"strict_recursive",False) and any(j.get("op")=="search" and "path" in j for j in jobs):
             raise ValueError("search accepts query and limit. For one path use read or document(action=find). No jobs ran.")

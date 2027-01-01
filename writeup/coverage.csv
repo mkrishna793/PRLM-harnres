@@ -1,0 +1,30 @@
+task,task_id,short_name,status,finding
+1,data-hall-mep-routing,MEP routing,quantified,Connectivity gate
+2,fire-test-validation-memo,Fire test memo,estimated,Shared physical bias
+3,data-hall-mep-routing-offset,Offset routing,quantified,Connectivity gate
+4,eor-review-corrections,Review corrections,estimated,Partial review coverage
+5,foundation-strategy,Foundation strategy,open,Citation resolution
+6,landscape-sheet-revision,Landscape revision,estimated,Dated authorization
+7,data-center-site-model,Site model,quantified,Full local credit
+8,engineers-estimate-check,Estimate check,estimated,Full local estimate
+9,footing-settlement-verification,Settlement memo,estimated,Revision precedence
+10,solar-supplemental-review,Solar review,estimated,Screening exceptions
+11,solar-witness-test-package,Witness package,open,Rejected upload
+12,frame-extension-method,Frame method,quantified,Scaffold checks
+13,fire-solve-convergence,Fire convergence,ungraded,No grade located
+14,les-mesh-resolution,LES mesh,open,No seal on file
+15,mv-conveyance-study,Conveyance,quantified,Register forfeits
+16,data-hall-device-takeoff,Device takeoff,open,Unsealed ZIP
+17,division-26-specifications,Specifications,open,Unfinished run
+18,heat-rejection-life-cycle-cost,Heat rejection,outside,Outside reviewed campaigns
+19,cooling-water-flush-plan,Cooling water,outside,Outside reviewed campaigns
+20,wind-diaphragm-shear,Wind diaphragm,outside,Outside reviewed campaigns
+21,seismic-diaphragm-shear,Seismic diaphragm,outside,Outside reviewed campaigns
+22,roof-deck-design,Roof deck,outside,Outside reviewed campaigns
+23,fill-compaction-acceptance,Compaction,outside,Outside reviewed campaigns
+24,shoring-design-verification,Shoring,outside,Outside reviewed campaigns
+25,emergency-spillway-check,Spillway,outside,Outside reviewed campaigns
+26,pre-application-capacity-response,Capacity response,outside,Outside reviewed campaigns
+27,permission-to-operate-memo,PTO memo,outside,Outside reviewed campaigns
+28,backfeed-energization-reply,Energization,outside,Outside reviewed campaigns
+29,lv-cable-sizing,Cable sizing,outside,Outside reviewed campaigns

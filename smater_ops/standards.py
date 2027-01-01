@@ -21,7 +21,12 @@ def register_review(items,refs,review):
     if not valid(review.get("scope")):raise ValueError(hint)
     reviewed=set()
     for ref,note in review["sources"].items():
-        if ref not in sources or ref not in refs or not valid(note):raise ValueError(hint)
+        if ref not in sources:
+            raise ValueError("Register reference "+str(ref)[:40]+" is not a governing bound. "
+                             "Use only exact ref IDs from bounds(action=inspect), one per governing path. "
+                             "Keep other citations outside register_review.sources. "+hint)
+        if ref not in refs:raise ValueError("Include "+ref+" in finish.refs. "+hint)
+        if not valid(note):raise ValueError("Write a specific finding of 12..900 characters for "+ref+". "+hint)
         reviewed.add(sources[ref])
     missing=sorted(set(sources.values())-reviewed)
     if missing:raise ValueError("Unreviewed register sources: "+", ".join(p.split("/")[-1] for p in missing[:4])+". "+hint)
@@ -100,6 +105,16 @@ def _goals(text):
             parts.append(line[:stop]);line=line[stop:].strip()
         if line:parts.append(line)
     return {f'g{i+1}':text for i,text in enumerate(parts)}
+
+def audit_keys(field,rows,answers):
+    keys=set(answers) if isinstance(answers,dict) else set()
+    if isinstance(answers,dict) and keys==set(rows):return
+    hint=("Use all bounds IDs, numeric arrays from verify.witness plus rule and excluded resolutions. "
+          "audit.checklist does not substitute for checks." if field=="checks" else
+          "Map every goal ID to a deliverable location.")
+    raise ValueError(f"audit.{field} requires {len(rows)} entries. Audit incomplete. {hint} "
+                     f"Missing {sorted(set(rows)-keys)[:12]}, extra {sorted(keys-set(rows))[:4]}")
+
 
 class Standards:
     def __init__(self,session):
@@ -266,9 +281,8 @@ class Standards:
         if not isinstance(audit,dict):raise ValueError("finish.audit required, see guide(name=bounds)")
         _string(audit.get('method'),'independent method')
         checks=audit.get('checks');coverage=audit.get('coverage')
-        for rows,answers in [(data,checks),(goals,coverage)]:
-            if not isinstance(answers,dict) or set(answers)!=set(rows):
-                raise ValueError("checklist or goal IDs incomplete: "+','.join(sorted(set(rows)-set(answers if isinstance(answers,dict) else {}))[:5]))
+        audit_keys("checks",data,checks)
+        audit_keys("coverage",goals,coverage)
         for k,v in coverage.items():_string(v,'coverage '+k)
         cells=[c['result'] for c in frame.children if c['result'].get('tool')=='python']
         witness=cells[-1].get('observations',{}) if cells else {}

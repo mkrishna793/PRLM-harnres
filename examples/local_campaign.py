@@ -61,7 +61,7 @@ class Campaign:
                         min_decide_wait_sec=_env_wait("SMATER_MIN_DECIDE_WAIT"),
                         harness_version=HARNESS_VERSION,sdk_version=HARNESS_VERSION,
                         documents_version="2.2",
-                        engineering_features=dict(revision="2.1",recursive_language="5.0",decision_graph=True,executable_problem=True,evidence43=True,authority44=True,documentation44=True,rlb_version="3.0",bounds_page_items=30,preview_bytes=3584,
+                        engineering_features=dict(revision="2.1",recursive_language="5.2",decision_graph=True,executable_problem=True,evidence43=True,authority44=True,documentation44=True,rlb_version="3.2",bounds_page_items=30,preview_bytes=3584,
                             conditional_reserve=4,source_receipts=True,graph=True,cross_file_joins=True,
                             strict_recursive=True,bind_correction=True,deep_review=True,verified_uploads=True,
                             source_challenge=True,citation_shape_check=True,
@@ -70,7 +70,7 @@ class Campaign:
                             work_rescope=True,mismatch_strikes=2,reserve_pipelines=True,
                             output_preflight=True,wire_audit=True,verification=["proof","resource_profile","reconcile"]),
                         capabilities=["memo","pipeline","analysis","parallel_readonly","ocr_autodetect",
-                                      "media_preview_gate","sdk_v2","sdk_v31","sdk_v33","sdk_v34","sdk_v35","sdk_v4","sdk_v41","sdk_v42","sdk_v43","sdk_v44","sdk_v5","rlb3","decision_graph","source_disposition","robust_search","authority44","documentation44","rlb_program","full_plan_replay","studio_study","independent_probe","typed_languages","offline_workers","evidence_closure","trace_ledger","evidence_graph","source_scope","recursive_composition","recursive_language","triage","packages","compute","path_read",
+                                      "media_preview_gate","sdk_v2","sdk_v31","sdk_v33","sdk_v34","sdk_v35","sdk_v4","sdk_v41","sdk_v42","sdk_v43","sdk_v44","sdk_v5","sdk_v51","sdk_v52","rlb32","extract","zoom","observation_links","hypothesis_tests","rlb31","rlb3","decision_graph","source_disposition","robust_search","authority44","documentation44","rlb_program","full_plan_replay","studio_study","independent_probe","typed_languages","offline_workers","evidence_closure","trace_ledger","evidence_graph","source_scope","recursive_composition","recursive_language","triage","packages","compute","path_read",
                                       "bounds","cad_annotations","standards_audit","document","capture_paths","document_check_many","offline_reports",
                                       "discovery_progress","branch_recall","reason","delegate","delivery_review"])
 

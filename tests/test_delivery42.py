@@ -22,6 +22,12 @@ class Provider(Local):
 
 class Delivery42(IsolatedAsyncioTestCase):
     async def test_unflagged_model_uses_full_program(self):
+        await self._delivery(False)
+
+    async def test_research_required_and_replayed(self):
+        await self._delivery(True)
+
+    async def _delivery(self, strict):
         read=plan("search",query="energy")
         saved=[]
         def ref(f):
@@ -51,14 +57,21 @@ claims={'power':'result.csv#power_kW','energy':'result.csv#energy_J'}
 verify.proof(OUT,checks,{'g1':'result.csv#energy_J'},claims=claims,
              probe={'power':[{'v':16,'i':4},64/1000],'energy':[{'power':4,'time_s':9},36]})
 """
+        if strict: code += "assert rlb.research()['ready']\n"
         build=plan("python",spec=dict(code=code,tests="assert energy == 48 and power == .024",artifacts=[OUT]))
         model=Provider([read,record,lambda f:plan("bind",items=[dict(name="voltage",ref=saved[0],quote="12 V",unit="V")]),
             plan("work",items=[dict(name="source",kind="source",target="voltage",title="Cite voltage"),
                 dict(name="report",kind="file",target=OUT,title="Report power and energy")]),
             plan("memo",action="review_plan"),read,lambda f:dict(review(f),plan_keys=["power","energy"]),
             build,  # Before calculation this must be rejected without executing any code.
-            plan("compute",method="studio",action="program",steps=circuit()),build,deliver,read,
+            plan("compute",method="studio",action="program",steps=circuit()),
+            *([build,lambda f:plan("compute",method="studio",action="investigate",
+                risk="risk",question="Does the metered load rule out a duplicate?",
+                refs=saved,alternatives={"twice":{"power":{"i":4}}},
+                tests=[dict(key="energy",unit="J",op="==",value=48)])] if strict else []),
+            build,deliver,read,
             plan("python",spec=dict(code=audit,tests="assert energy==48 and power==.024")),review,deliver])
+        model.require_research=strict
         async def mirror(client,inputs,**_):
             inputs.mkdir()
             (inputs/"spec.txt").write_text("Report power and energy for 12 V at 2 A for two seconds.")

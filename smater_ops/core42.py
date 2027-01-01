@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS rlb_active (
 CREATE TABLE IF NOT EXISTS rlb_build (
  binding TEXT PRIMARY KEY, manifest TEXT NOT NULL, cell TEXT NOT NULL);
 """
-GUIDE="""V5.0 required. RLB 3.0 runs a typed dependency graph for each program. After independent plan approval and bounds, compute one material rule per requirement.
+GUIDE="""V5.2 required. RLB 3.2 runs a typed dependency graph for each program. After independent plan approval and bounds, compute one material rule per requirement.
 Use kernel shortcuts from compute(method="studio",action="catalog") where applicable.
 Batch them in one root compute(method="studio",action="program",steps=[...]) or separate action="study" jobs.
 Each step is a study including requirement. Link case inputs with {"from":"upstream_key","index":0} in a program.
@@ -37,7 +37,7 @@ def signature(lab,name):
     return digest([lab["objects"].get("Case_"+name),lab["operations"].get("eval_"+name),lab["generators"].get(name)])
 
 
-def publish(session,c,scope,origin,handle,plan,lab,run,resolved,steps):
+def publish(session,c,scope,origin,handle,plan,lab,run,resolved,steps,kernels=None,observations=None):
     if scope!="root" or not plan or not session.require_assurance41:return
     policy=session.standards.state()["revision"]
     payload=lab.export()["payload"]
@@ -52,6 +52,8 @@ def publish(session,c,scope,origin,handle,plan,lab,run,resolved,steps):
         rec=dict(source_refs=plan_rows.get(key,[]),name=name,unit=inputs["unit"],fields=inputs["fields"],spec=inputs,
                  program=original[key],values=result["values"],dependencies=deps,
                  definition=signature(payload,name),requirement=key)
+        if kernels and key in kernels:rec["kernel_step"]=kernels[key]
+        if observations and key in observations:rec["observations"]=observations[key]
         fingerprints[key]=digest(rec)
         c.execute("INSERT OR REPLACE INTO rlb_active VALUES(?,?,?,?,?,?,?)",
                   (scope,origin,key,plan,policy,handle,encode(rec)))
@@ -98,10 +100,13 @@ def active(session,c,*,replay=False):
     if replay:
         # Reconstruct links, definitions, examples, mutants and cases off the producer cache.
         # Multiple requirements may legitimately reuse a definition via separate study calls.
+        from .context52 import verify_reads
+        seen={}
         fresh=studio.Language()
         for k in valid:
             rec=live[k]
-            restored=rec["program"]
+            verify_reads(session,c,rec,seen)
+            restored=json.loads(encode(rec["program"]))
             for i,case in enumerate(restored["cases"]):
                 for field,v in case.items():
                     if isinstance(v,dict):
@@ -166,7 +171,7 @@ def built(session,item,result):
 
 
 
-def inject(code,data,lineage=None):
+def inject(code,data,lineage=None,research=None):
     """Install a private copy of root outputs without breaking future imports."""
     import ast
     try:tree=ast.parse(code)
@@ -179,7 +184,7 @@ def inject(code,data,lineage=None):
             start=node.end_lineno
         else:break
     lines=code.splitlines(keepends=True)
-    lines.insert(start,"\nfrom smater import rlb as _rlb42\n_rlb42._active="+repr(data)+"\n_rlb42._lineage="+repr(lineage or {})+"\ndel _rlb42\n")
+    lines.insert(start,"\nfrom smater import rlb as _rlb42\n_rlb42._active="+repr(data)+"\n_rlb42._lineage="+repr(lineage or {})+"\n_rlb42._research="+repr(research or {})+"\ndel _rlb42\n")
     return "".join(lines)
 
 def metrics(c):
@@ -187,7 +192,7 @@ def metrics(c):
     counts=dict(c.execute("SELECT action,count(*) FROM studio_event GROUP BY action"))
     verified=c.execute("""SELECT count(*) FROM assurance_active a JOIN assurance_evidence e
                             ON a.binding=e.binding AND a.manifest=e.manifest""").fetchone()[0]
-    return dict(version="3.0",programs=counts.get("program",0),studies=counts.get("study",0),
+    return dict(version="3.2",programs=counts.get("program",0),studies=counts.get("study",0),
                 builds=c.execute("SELECT count(*) FROM rlb_build").fetchone()[0],
                 verified_requirements=verified,
                 linked_edges=sum(len(json.loads(row[0])["dependencies"])

@@ -124,6 +124,6 @@ def register_error(rules,children,output,revision):
             if expected:
                 records=result['sanity'].get("authority44") or []
                 if len(records)!=expected or not all(r.get('complete') and r.get('digest') for r in records):
-                    return "Missing V5.0 authority receipt. Recheck the register against referenced sources."
+                    return "Missing V5.2 authority receipt. Recheck the register against referenced sources."
             return None
     return "Rebuild the actual register with the current bounds in a tested artifact cell. No matching automated trace receipt."

@@ -7,7 +7,7 @@ if __package__:
 else:
     import rpl_math as m, rpl_ops as ops, rpl_study as studies
 
-VERSION="5.0.0"
+VERSION="5.2.0"
 
 def _copy(obj):
     return json.loads(m.encode(obj))
@@ -42,7 +42,7 @@ class Program:
     @classmethod
     def restore(cls,data):
         p=cls()
-        m.require(isinstance(data,dict) and data.get("sdk") in (VERSION,"4.4.0","4.3.0","4.2.0","4.1.0"),"incompatible language snapshot")
+        m.require(isinstance(data,dict) and data.get("sdk") in (VERSION,"5.0.0","4.4.0","4.3.0","4.2.0","4.1.0"),"incompatible language snapshot")
         p._specs=_copy(data["definitions"])
         m.require(data.get("version")==m.digest([data["sdk"],p._specs]),"language snapshot changed")
         p._ops=ops.compile_all(p._specs)

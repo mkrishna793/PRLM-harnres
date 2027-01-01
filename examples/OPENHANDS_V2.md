@@ -1,10 +1,10 @@
-# Experimental OpenHands adapter
+# Smater V2 local OpenHands route
 
-This optional adapter targets a separately provisioned private runner. It starts at Task 5 and pins one model. Its presence in this repository does not establish access to that model. The offline SDK and MCP routes work independently of this adapter.
-
-Run commands from the checkout root. By default the adapter looks under `.smater/local-v1`. Use `--root /absolute/private/path` on each command to select a different parent. The runner expects a pinned SDK under `solve/ple-official`, a Harbor environment in `solve/harbor-env` and an authorized source with preparation receipts in `solve/antigravity`. It stages its own runtime in `openhands-v2`. It does not modify IDE configuration or submit results for grading.
-
-Prepare the separate inference environment at the end of this page before attempting the checks.
+Run these commands from the Smater-Dev/RPLM directory on the prepared Mac. The
+separate campaign lives in Physical-Engineering/.smater/local-v1/openhands-v2.
+It reads the existing SDK, source snapshot and readiness receipts and rechecks
+cached Docker IDs. It stages a new V2 runtime. It does not edit the IDE setup,
+read earlier solver decisions or submit anything for grading.
 
 ## Before paying for inference
 
@@ -18,7 +18,7 @@ Double-click Check-OpenHands.command or use the following command to check the a
 Use an OpenHands **LLM** key. The prompt hides input. If set, OPENHANDS_LLM_API_KEY
 or LLM_API_KEY supplies the key instead. Keep the key off the command line.
 The check requests the model catalog and initializes the local SDK. A successful
-check confirms model listing and local SDK initialization. Only an actual completion can demonstrate
+check confirms listing and routing. Only an actual completion can demonstrate
 inference access and available credits. The runner pins openhands/claude-opus-5-5
 and ignores LLM_MODEL. No fallback is available.
 
@@ -61,10 +61,11 @@ provider activity before deciding whether a new attempt is appropriate.
 
 ## Reinstall the separate SDK environment if needed
 
-With uv and the locked project environment installed, run the following only if the inference environment is absent. Adjust the destination if you pass `--root`.
+The prepared Mac already has it. On the same directory layout, with uv installed
+and a working Smater V2 virtual environment, use the following if it is absent.
 
 ```sh
-dest=.smater/local-v1/openhands-v2
+dest=../../Physical-Engineering/.smater/local-v1/openhands-v2
 umask 077
 mkdir -p "$dest"
 uv venv --python .venv/bin/python "$dest/inference"

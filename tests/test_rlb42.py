@@ -107,7 +107,7 @@ class Core(unittest.TestCase):
         old["payload"]["objects"].clear()
         with self.assertRaises(ValueError):studio.Language.restore(old)
         old=dict(sdk="4.1.0",definitions={},version=rpl_math.digest(["4.1.0",{}]))
-        self.assertEqual(rpl.Program.restore(old).export()["sdk"],"5.0.0")
+        self.assertEqual(rpl.Program.restore(old).export()["sdk"],"5.2.0")
         old["version"]="changed"
         with self.assertRaises(ValueError):rpl.Program.restore(old)
 

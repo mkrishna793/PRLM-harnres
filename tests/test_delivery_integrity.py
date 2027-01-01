@@ -91,6 +91,36 @@ class Apps(unittest.IsolatedAsyncioTestCase):
             return lambda req:dict(status="PASS",result=dict(success=True,file=dict(type="file",path="/dir/a.docx",size=n)))
         self.assertTrue(verify_packages([(spec,result)],stat(3)))
         self.assertFalse(verify_packages([(spec,result)],stat(2)))
+    async def test_upload_shared_apps(self):
+        from smater_ops.app_contract import attach_artifact
+        from smater_rplm.task_mcp import TaskMCP
+        from smater_ops.app_state import verify_packages
+        from unittest.mock import AsyncMock
+        f=record("/filesystem/a/output/a.docx",b'abc')
+        obj=dict(server="nextcloud",tool="nextcloud_mcp_upload_file",arguments={"request":{"path":"dir/a.docx"}},artifact=f["path"])
+        shared=dict(obj,server="apps")
+        self.assertEqual(attach_artifact(shared,[f])["_artifact"]["sha256"],f["sha256"])
+        for bad in [dict(shared,tool="upload_file"),dict(shared,server="other"),dict(shared,arguments={"request":{"path":"../a.docx"}}),dict(shared,arguments={"request":{"path":"dir/z.docx"}})]:
+            with self.assertRaises(ValueError):attach_artifact(bad,[f])
+        obj=shared
+        spec=attach_artifact(obj,[f])
+        with self.assertRaises(ValueError):attach_artifact(spec,[f])
+        with self.assertRaises(ValueError):attach_artifact(obj,[])
+        m=TaskMCP(AsyncMock(),asyncio.get_running_loop(),[])
+        m.catalog={"apps":{obj["tool"]:None}}
+        m._rpc=AsyncMock(return_value=dict(success=True,path="dir/a.docx",size=3))
+        with self.assertRaises(ValueError):await m._execute(spec)
+        m.authorize_upload(f)
+        m.client.read_file.return_value=b'xxx'
+        with self.assertRaises(ValueError):await m._execute(spec)
+        m.client.read_file.return_value=b'abc'
+        result=await m._execute(spec)
+        self.assertEqual(m._rpc.call_args.args[-1]['arguments']['request']['content_base64'],'YWJj')
+        self.assertNotIn('content_base64',str(spec))
+        def stat(n):
+            return lambda req:dict(status="PASS",result=dict(success=True,file=dict(type="file",path="/dir/a.docx",size=n)))
+        self.assertTrue(verify_packages([(spec,result)],stat(3)))
+        self.assertFalse(verify_packages([(spec,result)],stat(2)))
     def test_comment(self):
         from smater_ops.app_state import verify_packages
         s=dict(server="openproject",tool="openproject_mcp_add_comment",arguments={"request":{"work_package_id":9,"comment":"log"}})

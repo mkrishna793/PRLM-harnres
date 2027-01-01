@@ -85,3 +85,16 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_reject_same_loop(self):
         self.assertEqual(self.bridge({"server":"sim"})["status"],"FAIL")
 
+
+    async def test_catalog_offsets_and_local_rejection(self):
+        await self.run_tool({"server":"sim"})
+        self.bridge.catalog["sim"]["grid"]["description"]="x"*9200
+        before=len(self.remote.calls)
+        page=await self.run_tool({"server":"sim","offset":3600})
+        self.assertEqual(page["offset"],3600)
+        self.assertEqual(len(self.remote.calls),before)
+        bad=await self.run_tool({"server":"sim","offset":99000})
+        self.assertEqual(bad["status"],"FAIL")
+        self.assertFalse(bad.get("uncertain_execution"))
+        self.remote.fail="mismatch"
+        self.assertTrue((await self.run_tool({"server":"sim","tool":"grid","arguments":{"input":"a"}}))["uncertain_execution"])

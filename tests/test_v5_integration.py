@@ -33,7 +33,7 @@ def operations():
 class Integration(unittest.TestCase):
     def test_automatic_graph(self):
         a = rlb.solve(operations())
-        self.assertEqual(a["graph"]["version"], "3.0")
+        self.assertEqual(a["graph"]["version"], "3.2")
         self.assertEqual(a["graph"]["edges"], [["plant energy", "cost"]])
         self.assertEqual(rlb.replay(a), a)
         a["graph"]["edges"] = []
@@ -42,7 +42,7 @@ class Integration(unittest.TestCase):
     def test_offline_distribution(self):
         code = (
             sdk.bootstrap()
-            + "\nfrom smater import rlb, __version__\nassert __version__=='5.0.0' and rlb.VERSION=='3.0'\n"
+            + "\nfrom smater import rlb, __version__\nassert __version__=='5.2.0' and rlb.VERSION=='3.2'\n"
         )
         code += "assert rlb.solve(" + repr(operations()) + ")['graph']['nodes']==2\n"
         p = subprocess.run(

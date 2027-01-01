@@ -1,3 +1,10 @@
+## 5.2.0 · Competition integration
+
+* Run the PLE engineering session with the selected proxy model and RLB 3.2 research checks. Keep the Antigravity and OpenHands campaign transports separate.
+* Inspect indexed sources before writing a plan. Link extracted fields to typed studies, then see which studies have direct observations in the research summary.
+* Compare independently derived and delivered schedule rows by composite key with `verify.reconcile_rows`. Missing keys, duplicates, unit mismatches and non-finite values fail the check.
+* Distinguish archived interactive evidence from competition artifacts. See [the development report](writeup/kaggle.md).
+
 # Smater RPLM changelog
 
 ## 5.0.0

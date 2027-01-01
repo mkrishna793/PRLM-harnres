@@ -149,12 +149,22 @@ class Runtime:
                 bucket = required if mandatory_tags.intersection(item["tags"]) else optional
                 bucket.append(item)
             try:
+                # Interactive context is accounted in UTF-8 bytes. Fit the actual remaining
+                # allocation before claiming a ticket. Do not borrow the protected reserve.
+                turn_limit=self.limit
+                if self.packet_children and self.context.counter is None:
+                    state=self.budget.status()
+                    room=state["available"]["tokens"]
+                    if op.finish:
+                        room=state["limits"]["tokens"]-state["spent"]["tokens"]-state["outstanding"]["tokens"]
+                    if room>self.output:
+                        turn_limit=min(turn_limit,room)
                 visible = self.packet_children(children, job) if self.packet_children else children
                 if self.packet_children and visible and self.context.counter is None:
                     from .projection import project_results
                     base={"op":spec["op"],"inputs":spec["inputs"],"children":[]}
                     empty=self.context.build(frame=base,required=required,optional=[],
-                                             limit=self.limit,reserve=self.output)
+                                             limit=turn_limit,reserve=self.output)
                     # Compute media and prompt overhead on small descriptors.
                     base["children"]=[{"result":{k:v for k,v in row["result"].items()
                                               if k in ("image","archived")}} for row in visible]
@@ -164,12 +174,12 @@ class Runtime:
                 packet = self.context.build(
                     frame={"op": spec["op"], "inputs": spec["inputs"], "children": visible},
                     required=required, optional=optional,
-                    limit=self.limit, reserve=self.output,
+                    limit=turn_limit, reserve=self.output,
                 )
             except ContextOverflow as exc:
                 return reject(str(exc))
             overhead = getattr(self.model, "overhead", lambda text: 0)(packet["text"])
-            if packet["used"] + self.output + overhead > self.limit:
+            if packet["used"] + self.output + overhead > turn_limit:
                 return reject("model instructions and media exceed context limit")
             if hasattr(self.model, "prepare"):
                 self.model.prepare(packet["text"], self.output)

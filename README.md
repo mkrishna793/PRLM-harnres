@@ -1,8 +1,14 @@
-# Smater RPLM 5.0
+# Smater RPLM 5.2
 
-Smater is a Python harness for engineering projects. A model defines requirements, reusable calculations and alternatives. Recursive Language Building (RLB) 3.0 connects them in a versioned graph that can replay calculations and show which results depend on a changed input.
+Smater is a Python harness for engineering projects. A model defines requirements, reusable calculations and alternatives. Recursive Language Building (RLB) 3.2 connects them in a versioned graph that can replay calculations and show which results depend on a changed input.
 
-[Read the V5 SDK guide](SMATER-V5.md) · [Release notes](CHANGELOG.md) · [Workflows](WORKFLOWS.md)
+**PLE development release.** The entry targets `google-cloud/gemini-4-neon` at XHIGH. The development evidence comes from earlier interactive runs. This revision has no qualifying dev-set export or live Neon validation. Do not submit this SHA as a completed entry.
+
+[Read the technical writeup](writeup/kaggle.md) · [Inspect the measurements](writeup/observations.csv) · [Deployment and evidence](writeup/README.md)
+
+![How evidence reaches the delivery check](writeup/architecture.png)
+
+[Observation and extraction guide](SMATER-V52.md) · [Research and alternatives](SMATER-V51.md) · [Read the V5 SDK guide](SMATER-V5.md) · [Release notes](CHANGELOG.md) · [Workflows](WORKFLOWS.md)
 
 ## Run V5 locally
 

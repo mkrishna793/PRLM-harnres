@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseTests(unittest.TestCase):
     def test_checkout_and_lock(self):
-        self.assertEqual(__version__, "5.0.0")
+        self.assertEqual(__version__, "5.2.0")
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         packages = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
         self.assertEqual(project["version"], __version__)

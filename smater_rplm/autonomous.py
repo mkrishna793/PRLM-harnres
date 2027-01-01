@@ -443,7 +443,8 @@ async def run_ple(client,folder,*,gateway=None,restore=None,capture_paths=()):
                                 capture_paths=capture_paths,session_factory=ManagedSession)
 
 
-async def _run_transport(client,folder,*,gateway=None,restore=None,capture_paths=(),session_factory):
+async def _run_transport(client,folder,*,gateway=None,restore=None,capture_paths=(),session_factory,
+                         model_factory=None, transfer=None):
     """Run the same protocol and controller for hosted or explicitly injected decisions.
 
     An injected gateway owns its usage record. Never infer provider billing
@@ -486,8 +487,11 @@ async def _run_transport(client,folder,*,gateway=None,restore=None,capture_paths
         cost_limit=int(os.environ.get('SMATER_BUDGET_MICROS','0'))
         if cost_limit<0 or bool(cost_limit)!=bool(max(rates)):
             raise ValueError('configure rates and a positive cost limit together')
-        model=HostedModel(os.environ['MODEL_BASE_URL'],os.environ['MODEL_NAME'],
-                    os.environ.get('MODEL_API_KEY',''),report,rates=rates,timeout=min(150,seconds))
+        if model_factory is None:
+            model=HostedModel(os.environ['MODEL_BASE_URL'],os.environ['MODEL_NAME'],
+                        os.environ.get('MODEL_API_KEY',''),report,rates=rates,timeout=min(150,seconds))
+        else:
+            model=model_factory(report, rates=rates, timeout=min(1740,seconds))
     else:
         cost_limit=0
         model=gateway
@@ -526,6 +530,9 @@ async def _run_transport(client,folder,*,gateway=None,restore=None,capture_paths
             originals=await mirror(client,source,allowed_paths=targets)
             products=WorkProducts(goal,originals,targets,capture_paths=capture_paths)
             targets=sorted((set(targets)-originals.keys()) | products.writable)
+            if transfer is not None and gateway is None and restore is None:
+                if await transfer(client,task,targets,originals,model,mcp):
+                    return
             if restore is not None:
                 if mcp is not None or gateway is None:
                     raise ProtocolError("resume requires an isolated file-only handoff")

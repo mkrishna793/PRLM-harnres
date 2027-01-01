@@ -161,6 +161,7 @@ class TaskMCP:
         if running is self.loop or not self.loop.is_running():
             return dict(status="FAIL",error="MCP needs a separate active transport loop")
         with self.lock:
+            dispatched=False
             try:
                 if not isinstance(spec,dict):
                     raise ValueError("MCP invalid spec")
@@ -168,10 +169,33 @@ class TaskMCP:
                     return self._limit(dict(status="PASS",servers=list(self.urls)))
                 if "result_id" in spec and set(spec)<={"result_id","offset"}:
                     return self._page(spec["result_id"],spec.get("offset",0))
-                if (set(spec)-{"server","tool","arguments"} or spec.get("server") not in self.urls or
+                offset=None
+                if set(spec)=={"server","offset"}:
+                    offset=spec["offset"]
+                    if type(offset) is not int or offset<0:
+                        raise ValueError("MCP invalid offset")
+                    spec={"server":spec["server"]}
+                keys={"server","tool","arguments"}
+                if "_artifact" in spec:
+                    # Controller injects the manifest only after validating the upload.
+                    # Revalidate on this public path before marking dispatch uncertain.
+                    f=spec["_artifact"]
+                    args=spec.get("arguments")
+                    req=args.get("request") if isinstance(args,dict) else None
+                    from pathlib import PurePosixPath
+                    if (not isinstance(f,dict) or set(f)!={"path","size","sha256"}
+                        or (f["path"],f["size"],f["sha256"]) not in self._uploads
+                        or spec.get("tool") not in ("nextcloud_mcp_upload_file","upload_file")
+                        or not isinstance(req,dict) or set(args)!={"request"} or set(req)!={"path"}
+                        or not isinstance(req["path"],str) or ".." in PurePosixPath(req["path"]).parts
+                        or PurePosixPath(req["path"]).name!=PurePosixPath(f["path"]).name):
+                        raise ValueError("MCP invalid upload manifest or target")
+                    keys.add("_artifact")
+                if (set(spec)-keys or spec.get("server") not in self.urls or
                         not isinstance(spec.get("arguments",{}),dict) or
                         ("arguments" in spec and "tool" not in spec) or len(_encode(spec))>500_000):
                     raise ValueError("MCP invalid server or arguments")
+                dispatched="tool" in spec
                 future=asyncio.run_coroutine_threadsafe(self._execute(spec),self.loop)
                 try:
                     response=future.result(timeout=130)
@@ -180,10 +204,15 @@ class TaskMCP:
                         try:observe(response["server"],response["tool"],response["result"])
                         except Exception as exc:
                             response["index_error"]=type(exc).__name__
-                    return self._limit(response)
+                    page=self._limit(response)
+                    if offset:
+                        if "result_id" not in page:
+                            raise ValueError("MCP catalog already complete")
+                        return self._page(page["result_id"],offset)
+                    return page
                 except TimeoutError:
                     future.cancel()
                     raise
             except Exception as exc:
                 message=str(exc) if isinstance(exc,ValueError) and str(exc).startswith("MCP ") else type(exc).__name__
-                return dict(status="FAIL",error=message[:160],uncertain_execution=True)
+                return dict(status="FAIL",error=message[:160],uncertain_execution=dispatched)

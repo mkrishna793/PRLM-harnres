@@ -141,7 +141,7 @@ class ResilientCampaign(Campaign):
     def status(self):
         info=super().status()
         info.update(require_plan_review=True,assurance41=True,study_required=True,requirement_evidence=True,
-                    discovery_rlb=True,rlb_core=True,rlb_version="3.0",decision_graph=True,executable_problem=True,per_requirement_probes=True)
+                    research_required=True,discovery_rlb=True,rlb_core=True,rlb_version="3.2",decision_graph=True,executable_problem=True,per_requirement_probes=True)
         numbers=published(self.home)
         if numbers is not None:
             prefix=next((n-1 for n in range(1,30) if n not in numbers),29)

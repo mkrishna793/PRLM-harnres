@@ -13,7 +13,7 @@ async def handle(ws, run=None):
     client = PLEClient(ws)
     try:
         if run is None:
-            from smater_rplm.autonomous import run_ple as run
+            from harness import run
         with TemporaryDirectory(prefix="smater-") as folder:
             await run(client, Path(folder))
         if not client.finished and not client.cancelled:

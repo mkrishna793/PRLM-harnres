@@ -4,7 +4,7 @@ from smater_rplm import studio, instruments
 from smater_rplm.rpl_math import digest, encode, require
 from . import language, core42
 
-GUIDE="""RLB 3.0. A study or program automatically reconstructs a typed execution graph with evidence links. In a root Python cell use from smater import rlb; p=rlb.understand(brief); rlb.attach(p,"rated","memo_key",unit="W") to bind a checked result. View p.context() and p.affected("rated"). Use compute(method=studio,action=...) for branch-local typed RLB; use manual(section=studio) for this card.
+GUIDE="""RLB 3.2. A study or program automatically reconstructs a typed execution graph with evidence links. In a root Python cell use from smater import rlb; p=rlb.understand(brief); rlb.attach(p,"rated","memo_key",unit="W") to bind a checked result. View p.context() and p.affected("rated"). Use compute(method=studio,action=...) for branch-local typed RLB; use manual(section=studio) for this card.
 resolve(goals,available) returns physical preconditions and required inputs. challenge(name,examples,mutants) probes faults. batch(steps) atomically declares a language. Example steps:
 [{"action":"object","name":"Load","fields":{"u":"V","i":"A"},"tags":{"phase":["dc","ac"]}},
 {"action":"operation","name":"watts","kind":"Load","unit":"W","scope":"DC","requires":{"phase":"dc"},"expr":"u*i","examples":[[{"u":2,"i":1},2],[{"u":4,"i":2},8]]},
@@ -94,6 +94,13 @@ def execute(services,job):
     with services.lock,db.tx() as c:
         if action=='trace' or '"$fact"' in encode(raw):
             services.session.graph._refresh(c)
+        if action in ("investigate","research"):
+            from . import research51
+            return research51.execute(services.session,c,action,raw,scope)
+        from . import context52
+        if action=="update":
+            raw=context52.update(services.session,c,scope,origin,raw)
+            action="program"
         obj=_load(c,scope,origin)
         if action=='probes':
             require(set(raw)<={"offset"} and getattr(services.session,"require_assurance41",False),
@@ -128,12 +135,19 @@ def execute(services,job):
         args,versions,refs=language._resolve(c,raw) if '"$fact"' in encode(raw) else (raw,{},[])
         require(not versions or action in ('run','explore','compare'),'facts must bind at execution time')
         before=obj.version
+        declarations=None
+        observed={}
+        if action in ("program","study") and '"$obs"' in encode(args):
+            proposed=args["steps"] if action=="program" else [args]
+            declarations=json.loads(encode(proposed))
+            observed=context52.resolve(services.session,c,scope,proposed)
         if action=='program':
             from smater_rplm import rlb
             require(set(args)=={"steps"},"use program(steps=[...])")
             steps=args["steps"]
             revision,refs=core42.contracts(services.session,c,scope,steps)
             obj,runs,resolved=rlb.compile_into(obj,steps)
+            kernel_steps={s["requirement"]:s for s in steps if "kernel" in s}
             steps=[rlb.expand(s) if "kernel" in s else s for s in steps]
             result=dict(status="CALCULATED",plan=revision,order=list(runs),
                         units={k:v["unit"] for k,v in runs.items()},
@@ -194,14 +208,19 @@ def execute(services,job):
         if action in ('program','study'):
             from smater_rplm import rlb
             result["graph"]=rlb.execution_graph(steps,runs,refs if isinstance(refs,dict) else {})
+        if action in ("program","study") and scope=="root" and services.session.require_assurance41:
+            result["impact"]=context52.impact(c,scope,origin,steps)
         snap=encode(obj.export())
         body=dict(previous=before,result=result,facts=versions,refs=refs,args=args)
+        if observed:
+            body.update(observations=observed,declarations=declarations)
         require(len(snap)<=96000 and len(encode(body))<=160000,'use smaller study or separate operations')
         c.execute('INSERT OR IGNORE INTO studio_snapshot VALUES(?,?,?)',(scope,obj.version,snap))
         c.execute('INSERT OR REPLACE INTO studio_head VALUES(?,?,?,?)',(scope,origin,obj.version,obj._ancestor))
         handle=digest([scope,origin,obj.version,action,body])
         c.execute('INSERT OR IGNORE INTO studio_event VALUES(?,?,?,?,?,?)',(handle,scope,obj.version,action,encode(body),origin))
         if action in ("study","program"):
-            core42.publish(services.session,c,scope,origin,handle,revision,obj,runs,resolved,steps)
+            core42.publish(services.session,c,scope,origin,handle,revision,obj,runs,resolved,steps,
+                           kernel_steps if action=="program" else {},observed)
         if action=='offer':result=dict(status='OFFERED',name=args['name'])
         return dict(result,handle=handle,revision=obj.version)

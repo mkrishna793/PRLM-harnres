@@ -178,7 +178,7 @@ class Integration(unittest.TestCase):
         import zipfile
         sdk=install()
         graph=sdk.rpl.Program()
-        self.assertEqual(sdk.__version__,"5.0.0")
+        self.assertEqual(sdk.__version__,"5.2.0")
         result=graph.study({"voltage":[10,"V"]},{"first":{"current":[2,"A"]}},
                            {"nominal":{}},{"dc_power":["<=",20,"W"]},"dc_power")
         dst=self.folder/"answer.zip"

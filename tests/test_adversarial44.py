@@ -145,7 +145,7 @@ g.bind('s',p,'1.3','2 s',scope='circuit')
 g.study(rlb.solve(%r),{'power[0].v':'v','power[0].i':'i','energy[0].time_s':'s'})
 r=g.compile('package.zip',register='checks.csv',narrative='note.md',schedule='numbers.csv')
 """ % circuit()
-        result=worker.run(dict(code=code,tests="assert __version__=='5.0.0' and r['ok'] and g.explain('energy[0]')['value']==48",
+        result=worker.run(dict(code=code,tests="assert __version__=='5.2.0' and r['ok'] and g.explain('energy[0]')['value']==48",
                                artifacts=[],timeout=20,sdk_v2=sdk.bundle()),str(self.base))
         self.assertEqual(result['status'],'PASS',str(result)[:450])
         self.assertEqual(result['tests'],'PASS')
