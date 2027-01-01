@@ -211,7 +211,7 @@ class Capabilities(unittest.TestCase):
         code=bootstrap()+"\nfrom smater import io,eng,verify\n"
         code+="assert eng.drive_power(.01,300000,.75)['shaft_W']==4000\n"
         code+="assert io.incremental([dict(name='x',method='affinity',inputs=dict(speed_ratio=2))],{})['stages']['x']['value']['power_ratio']==8\n"
-        subprocess.run([sys.executable,'-I','-B','-c',code],check=True,timeout=20)
+        subprocess.run([sys.executable,'-I','-B',"-"],input=code,text=True,check=True,timeout=20)
 
     def test_measured_data(self):
         from examples.efficiency import summarize

@@ -29,8 +29,12 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             for kind, program in (("bootstrap", sdk.bootstrap() + probe), ("cell", CELL)):
                 with self.subTest(kind=kind):
-                    result = subprocess.run([sys.executable, "-I", "-B", "-c", program],
-                                            cwd=work, text=True, input=json.dumps(request),
+                    # The SDK is larger than Linux's single argument limit. The cell
+                    # wrapper still requires JSON on stdin, unlike the standalone SDK.
+                    args = ["-"] if kind == "bootstrap" else ["-c", program]
+                    payload = program if kind == "bootstrap" else json.dumps(request)
+                    result = subprocess.run([sys.executable, "-I", "-B", *args],
+                                            cwd=work, text=True, input=payload,
                                             capture_output=True, timeout=30)
                     self.assertEqual(result.returncode, 0, result.stderr[-500:])
                     self.assertEqual(result.stdout.strip(), __version__)

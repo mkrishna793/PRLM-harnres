@@ -87,7 +87,7 @@ class Research(unittest.TestCase):
 
     def test_bootstrap(self):
         code = sdk.bootstrap()+"\nfrom smater import rlb\nassert rlb.investigate("+repr(circuit())+",**"+repr(question())+")['winner']=='base'"
-        subprocess.run([sys.executable,"-B","-c",code],check=True)
+        subprocess.run([sys.executable,"-B","-"],input=code,text=True,check=True)
 
     def test_integrated(self):
         f=core.RequiredExecution("test_graph_review_and_invalidation")

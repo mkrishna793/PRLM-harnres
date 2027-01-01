@@ -22,6 +22,11 @@ def bundle(extended=True, evidence=True):
     return base64.b64encode(bz2.compress(json.dumps(modules,ensure_ascii=False,separators=(",",":")).encode(),9)).decode()
 
 def bootstrap():
+    """Return a standalone Python prelude. Pipe it to python -I -B - via stdin.
+
+    The embedded SDK can exceed the single command argument limit on Linux.
+    Only append trusted source, and use the isolated task kernel for solver code.
+    """
     return f"""import sys, types, json, bz2, base64
 def _load_smater():
     sdk=types.ModuleType("smater")

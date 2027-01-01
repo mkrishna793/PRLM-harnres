@@ -155,7 +155,7 @@ class Documents(unittest.TestCase):
             bootstrap()
             + "\nfrom smater import io, docs\nassert callable(io.read) and callable(docs.audit)"
         )
-        subprocess.run([sys.executable, "-I", "-B", "-c", code], check=True)
+        subprocess.run([sys.executable, "-I", "-B", "-"],input=code,text=True, check=True)
 
     def test_session(self):
         from smater_ops.app_state import DevinEngineeringSession

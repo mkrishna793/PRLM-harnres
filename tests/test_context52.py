@@ -32,7 +32,7 @@ from smater import rlb, extract52
 assert rlb.VERSION=='3.2'
 assert extract52.rows('a.csv',b'a,b\\\\n1,2'.replace(b'\\\\n',b'\\n'))[1]['B']=='2'
 """
-        subprocess.run([sys.executable,'-B','-c',code],check=True,stderr=subprocess.PIPE)
+        subprocess.run([sys.executable,'-B',"-"],input=code,text=True,check=True,stderr=subprocess.PIPE)
 
     def test_formats(self):
         from smater_rplm.extract52 import rows

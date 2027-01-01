@@ -68,8 +68,8 @@ class Delivery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'stale'):g.write_register(p)
 
     def test_isolated(self):
-        p=subprocess.run([sys.executable,'-I','-B','-c',sdk.bootstrap()+
-            '\nfrom smater import evidence43,rlb\nassert evidence43.Graph and rlb.lineage()=={}'],capture_output=True)
+        p=subprocess.run([sys.executable,'-I','-B','-'],text=True,input=sdk.bootstrap()+
+            '\nfrom smater import evidence43,rlb\nassert evidence43.Graph and rlb.lineage()=={}',capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr[-400:])
 
     def test_four_domains_and_partial(self):
